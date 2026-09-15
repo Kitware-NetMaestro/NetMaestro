@@ -17,6 +17,7 @@ from net_maestro.core.rest.run_api import (
     RunModelDataView,
     RunRossDataView,
 )
+from net_maestro.core.rest.topology_api import TopologyDetailView
 
 from .core import views
 
@@ -56,6 +57,12 @@ urlpatterns = [
         "api/v1/component-models/",
         ComponentModelListView.as_view(),
         name="api-component-models",
+    ),
+    # Checked-in topology presets
+    path(
+        "api/v1/topologies/<slug:name>",
+        TopologyDetailView.as_view(),
+        name="api-topology-detail",
     ),
     path(
         "api/v1/runs/<int:run_id>/ffw-switches",
