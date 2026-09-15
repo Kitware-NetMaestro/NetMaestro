@@ -28,6 +28,7 @@ dependencies = [
   "drf-yasg==1.21.18",
   "pandas==3.1.2",
   "psycopg[binary]==3.3.9",
+  "pyyaml==6.0.3",
   "rich==15.0.0",
   "whitenoise[brotli]==6.12.0",
   # Production-only
