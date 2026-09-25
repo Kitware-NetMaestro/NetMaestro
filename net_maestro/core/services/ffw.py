@@ -10,6 +10,29 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 
+# TODO This might make more sense in either the simulation task or the management command in the future. revisit
+def _find_output_directory(output_dir: Path) -> Path:
+    """Find the actual FFW output directory (FFW creates a random suffix).
+
+    Args:
+        output_dir: The specified output directory
+
+    Returns:
+        The actual output directory (either the most recent phold_output-* or the specified dir)
+    """
+    ffw_output_dirs = sorted(
+        Path(tempfile.gettempdir()).glob("ffw_output-*"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    if ffw_output_dirs:
+        actual_output_dir = ffw_output_dirs[0]
+    else:
+        actual_output_dir = output_dir
+
+    return actual_output_dir
+
+
 def execute_ffw_model(  # noqa: PLR0913
     *,
     np: int,
@@ -25,6 +48,7 @@ def execute_ffw_model(  # noqa: PLR0913
 ) -> int:
     default_output_dir = Path(tempfile.gettempdir()) / "ffw_output"
     stats_output = getattr(settings, "FFW_OUTPUT_DIR", default_output_dir)
+    actual_output_dir = _find_output_directory(stats_output)
     cmd = [
         "mpirun",
         "-np",
@@ -36,7 +60,7 @@ def execute_ffw_model(  # noqa: PLR0913
         f"--rt-interval={rt_interval}",
         f"--vt-interval={vt_interval}",
         f"--vt-samp-end={vt_samp_end}",
-        f"--stats-path={stats_output}",
+        f"--stats-path={actual_output_dir}",
         "--",
         config_path,
     ]
@@ -49,4 +73,4 @@ def execute_ffw_model(  # noqa: PLR0913
         raise
     else:
         logger.info("FFW simulation stdout: %s", result.stdout)
-        return result.returncode
+        return actual_output_dir
