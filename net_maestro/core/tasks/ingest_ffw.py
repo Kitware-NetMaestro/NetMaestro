@@ -11,29 +11,16 @@ from net_maestro.core.models import (
     FFWSwitchRecord,
     FFWTerminalRecord,
 )
-from net_maestro.core.parsers.ffw_file import parse_ffw_files
+from net_maestro.core.parsers.ffw_file import parse_ffw_file
 
 logger = logging.getLogger(__name__)
 
 
 @shared_task
-def run_ffw_ingest_task(  # noqa: C901
-    ffw_result_files: list[int],
-    num_rails: int = 1,
-    num_qos: int = 1,
-    radix: int = 7,
-    model_family: str = "fluid-flow-wan",
-) -> None:
-    # TODO: Adjust to be able to pass list of files
+def run_ffw_ingest_task(ffw_result_files: list[int]) -> None:
     for result_file in ffw_result_files:
         ffw_result_file = FFWResultFile.objects.get(pk=result_file)
-        rows, unknown = parse_ffw_files(
-            files=[ffw_result_file.pk],
-            num_rails=num_rails,
-            num_qos=num_qos,
-            radix=radix,
-            model_family=model_family,
-        )
+        rows, unknown = parse_ffw_file(ffw_result_file)
 
         switch_records: list[FFWSwitchRecord] = []
         port_records: list[FFWPortRecord] = []
@@ -74,30 +61,7 @@ def run_ffw_ingest_task(  # noqa: C901
                         )
                         switch_records.append(switch_row)
 
-                        num_ports = row.get("num_ports") or 0
-                        for port_index in range(num_ports):
-                            port_records.append(  # noqa: PERF401
-                                FFWPortRecord(
-                                    switch_record=switch_row,
-                                    port_index=port_index,
-                                    is_terminal=bool(
-                                        row.get(f"port_target_is_terminal_p{port_index}", 0)
-                                    ),
-                                    target_index=row.get(f"port_target_index_p{port_index}"),
-                                    port_capacity_mbit_per_interval=row.get(
-                                        f"port_capacity_mbit_per_interval_p{port_index}"
-                                    ),
-                                    port_queued_mbit=row.get(f"port_queued_mbit_p{port_index}"),
-                                    port_sent_mbit=row.get(f"port_sent_mbit_p{port_index}"),
-                                    port_pause_time_ns=row.get(f"port_pause_time_ns_p{port_index}"),
-                                    port_output_paused=bool(
-                                        row.get(f"port_output_paused_p{port_index}", 0)
-                                    ),
-                                    port_queued_segments=row.get(
-                                        f"port_queued_segments_p{port_index}"
-                                    ),
-                                )
-                            )
+                        port_records.extend(_port_records(switch_row, row))
 
                     elif lp_type == "ffw-terminal":
                         terminal_records.append(
@@ -131,3 +95,24 @@ def run_ffw_ingest_task(  # noqa: C901
 
         if unknown:
             logger.warning("FFW ingest had %s unknown payloads", len(unknown))
+
+
+def _port_records(switch_row: FFWSwitchRecord, row: dict) -> list[FFWPortRecord]:
+    """Build one FFWPortRecord per port from a decoded switch row's per-port fields."""
+    return [
+        FFWPortRecord(
+            switch_record=switch_row,
+            port_index=port_index,
+            is_terminal=bool(row.get(f"port_target_is_terminal_p{port_index}", 0)),
+            target_index=row.get(f"port_target_index_p{port_index}"),
+            port_capacity_mbit_per_interval=row.get(
+                f"port_capacity_mbit_per_interval_p{port_index}"
+            ),
+            port_queued_mbit=row.get(f"port_queued_mbit_p{port_index}"),
+            port_sent_mbit=row.get(f"port_sent_mbit_p{port_index}"),
+            port_pause_time_ns=row.get(f"port_pause_time_ns_p{port_index}"),
+            port_output_paused=bool(row.get(f"port_output_paused_p{port_index}", 0)),
+            port_queued_segments=row.get(f"port_queued_segments_p{port_index}"),
+        )
+        for port_index in range(row.get("num_ports") or 0)
+    ]

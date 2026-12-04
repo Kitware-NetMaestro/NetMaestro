@@ -1,31 +1,25 @@
-"""Reference parser for the ROSS model-level stats binaries produced by CODES runs.
+"""Parser for the ROSS model-stats files written by the CODES fluid-flow WAN model.
 
-Parses the two files written when a simulation runs with --model-stats:
+A run with --model-stats writes two files:
 
   <stats-path>/ross-stats-model.bin         GVT (stats_type=1) and real-time (2) samples
   <stats-path>/ross-stats-analysis-lps.bin  virtual-time samples from the analysis LPs
 
-and decodes the payloads of the ping pong tutorial server LP, the dragonfly-dally
-terminal/router LPs, and the fluid-flow WAN terminal/switch LPs. The full byte-level format
-is documented in doc/model-stats-binary-format.md -- keep the two in sync.
-
-Payloads are dispatched on their size, which depends on the network configuration; pass
---num-rails/--num-qos/--radix for non-default dragonfly configs (defaults match the ping
-pong tutorial config: 1 rail, 1 QoS level, radix 7). The fluid-flow WAN switch payload is
-parametric in the topology's max port count, which is inferred from the payload size -- no
-flag needed. Unknown payload sizes are reported (and dumped as hex with --dump-unknown) but
-do not fail the parse.
+Each record's payload is a terminal or switch sample, told apart by its size. The switch
+payload's size depends on the topology's max port count, which is recovered from it. The
+byte layouts are those of the FFW model at the pinned CODES commit. Payloads of any other
+size are returned as unknown.
 
 Raises FormatError on framing errors or truncated input.
-
-stdlib only -- no numpy/pandas required.
 """
 
 from __future__ import annotations
 
 import struct
+from typing import TYPE_CHECKING
 
-from net_maestro.core.models import FFWResultFile
+if TYPE_CHECKING:
+    from net_maestro.core.models import FFWResultFile
 
 MODEL_TYPE_FLAG = 3  # lp_metadata/sample_metadata flag value for model data
 
@@ -38,158 +32,6 @@ STATS_TYPE_NAMES = {1: "gvt", 2: "rt", 3: "vt"}
 
 class FormatError(Exception):
     pass
-
-
-def _decode_svr_model(payload):
-    f = struct.Struct("<Q4IqdI")
-    vals = f.unpack_from(payload)
-    return dict(
-        zip(
-            (
-                "svr_id",
-                "pings_sent",
-                "pings_recvd",
-                "pongs_sent",
-                "pongs_recvd",
-                "bytes_sent",
-                "rtt_sum_ns",
-                "rtt_count",
-            ),
-            vals,
-            strict=False,
-        )
-    )
-
-
-def _decode_terminal_model(payload, rails, qos):
-    off = 0
-    row = {}
-    (row["terminal_id"], row["fin_chunks"], row["data_size"], row["fin_hops"]) = struct.unpack_from(
-        "<Q3q", payload, off
-    )
-    off += 32
-    (row["fin_chunks_time_ns"],) = struct.unpack_from("<d", payload, off)
-    off += 8
-    for i in range(rails):
-        (row[f"busy_time_ns_r{i}"],) = struct.unpack_from("<d", payload, off)
-        off += 8
-    (row["packets_gen"], row["packets_fin"], row["min_fin"], row["nonmin_fin"]) = (
-        struct.unpack_from("<4q", payload, off)
-    )
-    off += 32
-    for i in range(rails):
-        (row[f"stalled_chunks_r{i}"],) = struct.unpack_from("<Q", payload, off)
-        off += 8
-    for i in range(rails):
-        for j in range(qos):
-            (row[f"vc_occupancy_r{i}q{j}"],) = struct.unpack_from("<i", payload, off)
-            off += 4
-    for i in range(rails):
-        for j in range(qos):
-            (row[f"terminal_length_r{i}q{j}"],) = struct.unpack_from("<i", payload, off)
-            off += 4
-    return row
-
-
-def _decode_router_model(payload, radix):
-    off = 0
-    row = {}
-    (row["router_id"],) = struct.unpack_from("<Q", payload, off)
-    off += 8
-    for i in range(radix):
-        row[f"busy_time_ns_p{i}"], row[f"link_traffic_p{i}"] = struct.unpack_from(
-            "<dq", payload, off
-        )
-        off += 16
-    for i in range(radix):
-        (row[f"stalled_chunks_p{i}"],) = struct.unpack_from("<Q", payload, off)
-        off += 8
-    for i in range(radix):
-        (row[f"vc_occupancy_sum_p{i}"],) = struct.unpack_from("<i", payload, off)
-        off += 4
-    for i in range(radix):
-        (row[f"queued_count_p{i}"],) = struct.unpack_from("<i", payload, off)
-        off += 4
-    return row
-
-
-def _decode_svr_vt(payload):
-    vals = struct.Struct("<Q5qdqd").unpack_from(payload)
-    return dict(
-        zip(
-            (
-                "svr_id",
-                "pings_sent",
-                "pings_recvd",
-                "pongs_sent",
-                "pongs_recvd",
-                "bytes_sent",
-                "rtt_sum_ns",
-                "rtt_count",
-                "end_time",
-            ),
-            vals,
-            strict=False,
-        )
-    )
-
-
-def _decode_terminal_vt(payload, rails, qos):
-    row = {}
-    (
-        row["terminal_id"],
-        row["fin_chunks"],
-        row["data_size"],
-        row["fin_hops"],
-        row["fin_chunks_time_ns"],
-        row["packets_gen"],
-        row["packets_fin"],
-        row["min_fin"],
-        row["nonmin_fin"],
-        row["end_time"],
-        row["fwd_events"],
-        row["rev_events"],
-    ) = struct.unpack_from("<Qqqddqqqqdqq", payload, 0)
-    off = 96 + 4 * 8  # scalars + 4 pointer slots (opaque on disk)
-    for i in range(rails):
-        (row[f"busy_time_ns_r{i}"],) = struct.unpack_from("<d", payload, off)
-        off += 8
-    for i in range(rails):
-        (row[f"stalled_chunks_r{i}"],) = struct.unpack_from("<Q", payload, off)
-        off += 8
-    for i in range(rails):
-        for j in range(qos):
-            (row[f"vc_occupancy_r{i}q{j}"],) = struct.unpack_from("<i", payload, off)
-            off += 4
-    for i in range(rails):
-        for j in range(qos):
-            (row[f"terminal_length_r{i}q{j}"],) = struct.unpack_from("<i", payload, off)
-            off += 4
-    return row
-
-
-def _decode_router_vt(payload, radix):
-    row = {}
-    (row["router_id"], row["end_time"], row["fwd_events"], row["rev_events"]) = struct.unpack_from(
-        "<Qdqq", payload, 0
-    )
-    off = 32 + 5 * 8  # scalars + 5 pointer slots (opaque on disk)
-    for i in range(radix):
-        (row[f"busy_time_ns_p{i}"],) = struct.unpack_from("<d", payload, off)
-        off += 8
-    for i in range(radix):
-        (row[f"link_traffic_p{i}"],) = struct.unpack_from("<q", payload, off)
-        off += 8
-    for i in range(radix):
-        (row[f"stalled_chunks_p{i}"],) = struct.unpack_from("<Q", payload, off)
-        off += 8
-    for i in range(radix):
-        (row[f"vc_occupancy_sum_p{i}"],) = struct.unpack_from("<i", payload, off)
-        off += 4
-    for i in range(radix):
-        (row[f"queued_count_p{i}"],) = struct.unpack_from("<i", payload, off)
-        off += 4
-    return row
 
 
 # fluid-flow WAN payload geometry (doc/model-stats-binary-format.md). The terminal payloads
@@ -339,94 +181,47 @@ def ffw_switch_ports(size, kind):
     return rest // stride
 
 
-def _sized_dispatch(entries, kind):
-    table: dict[int, tuple] = {}
-    for size, name, decoder in entries:
-        if size in table:
-            raise FormatError(
-                f"{kind} payload sizes collide at {size} bytes ({table[size][0]} vs {name}) "
-                "for this rails/qos/radix combination; cannot dispatch on size alone"
-            )
-        table[size] = (name, decoder)
-    return table
-
-
-def build_dispatch(rails, qos, radix, family="auto"):
-    """Map payload size -> (lp type name, decoder) for both files.
-
-    A single simulation only ever contains one model family, but dispatch is by payload
-    size alone, so an unusual --num-rails/--num-qos/--radix can make a dragonfly size
-    coincide with a fluid-flow WAN one. That is reported as an error; pass --model-family
-    to drop the family the run did not use.
-    """
-    dragonfly = family in ("auto", "dragonfly")
-    ffw = family in ("auto", "fluid-flow-wan")
-    model = []
-    vt = []
-    if dragonfly:
-        model += [
-            (44, "svr", _decode_svr_model),
-            (
-                72 + 16 * rails + 8 * rails * qos,
-                "terminal",
-                lambda p: _decode_terminal_model(p, rails, qos),
-            ),
-            (8 + 32 * radix, "router", lambda p: _decode_router_model(p, radix)),
-        ]
-        vt += [
-            (72, "svr", _decode_svr_vt),
-            (
-                128 + 16 * rails + 8 * rails * qos,
-                "terminal",
-                lambda p: _decode_terminal_vt(p, rails, qos),
-            ),
-            (72 + 32 * radix, "router", lambda p: _decode_router_vt(p, radix)),
-        ]
-    if ffw:
-        model.append((FFW_TERMINAL_MODEL_SZ, "ffw-terminal", _decode_ffw_terminal_model))
-        vt.append((FFW_TERMINAL_VT_SZ, "ffw-terminal", _decode_ffw_terminal_vt))
-    return _sized_dispatch(model, "model"), _sized_dispatch(vt, "vt")
-
-
-def resolve_payload(size, dispatch, kind, family="auto"):
-    """Exact-size lookup first, then the parametric fluid-flow WAN switch payload."""
-    entry = dispatch.get(size)
-    if entry is not None:
-        return entry
-    if family not in ("auto", "fluid-flow-wan"):
-        return None
+def resolve_payload(size, kind):
+    """Return (lp type, decoder) for a payload of this size, or None if it is not FFW."""
+    if kind == "model" and size == FFW_TERMINAL_MODEL_SZ:
+        return ("ffw-terminal", _decode_ffw_terminal_model)
+    if kind == "vt" and size == FFW_TERMINAL_VT_SZ:
+        return ("ffw-terminal", _decode_ffw_terminal_vt)
     ports = ffw_switch_ports(size, kind)
     if ports is None:
         return None
-    if kind == "model":
-        return ("ffw-switch", lambda p: _decode_ffw_switch_model(p, ports))
-    return ("ffw-switch", lambda p: _decode_ffw_switch_vt(p, ports))
+    decode = _decode_ffw_switch_model if kind == "model" else _decode_ffw_switch_vt
+    return ("ffw-switch", lambda payload: decode(payload, ports))
 
 
-def parse_model_file(path, dispatch, rows, unknown, family="auto"):
-    """Parse ross-stats-model.bin (GVT + RT records)."""
-    result_file = FFWResultFile.objects.get(pk=path)
-    with result_file.file.open("rb") as f:
-        data = f.read()
+def _add_row(rows, unknown, name, kind, record):
+    """Decode one record's payload into `rows`, or note it in `unknown`."""
+    meta, payload = record
+    entry = resolve_payload(len(payload), kind)
+    if entry is None:
+        unknown.append((name, len(payload), payload))
+        return
+    lp_type, decoder = entry
+    rows.setdefault(lp_type, []).append({**meta, **decoder(payload)})
+
+
+def _parse_model_data(data, name, rows, unknown):
+    """Parse the contents of ross-stats-model.bin (GVT + RT records)."""
     off = 0
-    n = 0
     while off < len(data):
         if len(data) - off < SAMPLE_METADATA.size + MODEL_METADATA.size:
-            raise FormatError(f"{path}: truncated record header at byte {off}")
+            raise FormatError(f"{name}: truncated record header at byte {off}")
         flag, sample_sz, ts, real_time = SAMPLE_METADATA.unpack_from(data, off)
         if flag != MODEL_TYPE_FLAG or sample_sz != MODEL_METADATA.size:
             raise FormatError(
-                f"{path}: bad sample_metadata at byte {off} "
+                f"{name}: bad sample_metadata at byte {off} "
                 f"(flag={flag}, sample_sz={sample_sz}) -- lost framing"
             )
         off += SAMPLE_METADATA.size
         peid, kpid, lpid, gvt, stats_type, model_sz = MODEL_METADATA.unpack_from(data, off)
         off += MODEL_METADATA.size
         if len(data) - off < model_sz:
-            raise FormatError(f"{path}: truncated payload at byte {off}")
-        payload = data[off : off + model_sz]
-        off += model_sz
-        n += 1
+            raise FormatError(f"{name}: truncated payload at byte {off}")
         meta = {
             "stats_type": STATS_TYPE_NAMES.get(stats_type, str(stats_type)),
             "ts": ts,
@@ -436,38 +231,24 @@ def parse_model_file(path, dispatch, rows, unknown, family="auto"):
             "kpid": kpid,
             "lpid": lpid,
         }
-        entry = resolve_payload(model_sz, dispatch, "model", family)
-        if entry is None:
-            unknown.append((path, model_sz, payload))
-            continue
-        lp_type, decoder = entry
-        row = dict(meta)
-        row.update(decoder(payload))
-        rows.setdefault(lp_type, []).append(row)
-    return n
+        _add_row(rows, unknown, name, "model", (meta, data[off : off + model_sz]))
+        off += model_sz
 
 
-def parse_vt_file(path, dispatch, rows, unknown, family="auto"):
-    """Parse ross-stats-analysis-lps.bin (virtual-time records)."""
-    result_file = FFWResultFile.objects.get(pk=path)
-    with result_file.file.open("rb") as f:
-        data = f.read()
+def _parse_vt_data(data, name, rows, unknown):
+    """Parse the contents of ross-stats-analysis-lps.bin (virtual-time records)."""
     off = 0
-    n = 0
     while off < len(data):
         if len(data) - off < LP_METADATA.size:
-            raise FormatError(f"{path}: truncated record header at byte {off}")
+            raise FormatError(f"{name}: truncated record header at byte {off}")
         lpid, kpid, peid, ts, real_time, sample_sz, flag = LP_METADATA.unpack_from(data, off)
         if flag != MODEL_TYPE_FLAG:
             raise FormatError(
-                f"{path}: bad lp_metadata at byte {off} (flag={flag}) -- lost framing"
+                f"{name}: bad lp_metadata at byte {off} (flag={flag}) -- lost framing"
             )
         off += LP_METADATA.size
         if len(data) - off < sample_sz:
-            raise FormatError(f"{path}: truncated payload at byte {off}")
-        payload = data[off : off + sample_sz]
-        off += sample_sz
-        n += 1
+            raise FormatError(f"{name}: truncated payload at byte {off}")
         meta = {
             "stats_type": "vt",
             "ts": ts,
@@ -477,35 +258,18 @@ def parse_vt_file(path, dispatch, rows, unknown, family="auto"):
             "kpid": kpid,
             "lpid": lpid,
         }
-        entry = resolve_payload(sample_sz, dispatch, "vt", family)
-        if entry is None:
-            unknown.append((path, sample_sz, payload))
-            continue
-        lp_type, decoder = entry
-        row = dict(meta)
-        row.update(decoder(payload))
-        rows.setdefault(lp_type, []).append(row)
-    return n
+        _add_row(rows, unknown, name, "vt", (meta, data[off : off + sample_sz]))
+        off += sample_sz
 
 
-def parse_ffw_files(
-    files: list[int],
-    *,
-    num_rails: int = 1,
-    num_qos: int = 1,
-    radix: int = 7,
-    model_family: str = "fluid-flow-wan",
+def parse_ffw_file(
+    result_file: FFWResultFile,
 ) -> tuple[dict[str, list[dict]], list[tuple[str, int, bytes]]]:
-    model_dispatch, vt_dispatch = build_dispatch(num_rails, num_qos, radix, model_family)
-
+    """Decode one stats file into rows keyed by LP type, plus any unknown payloads."""
+    with result_file.file.open("rb") as f:
+        data = f.read()
     rows: dict[str, list[dict]] = {}
     unknown: list[tuple[str, int, bytes]] = []
-    total = 0
-    for path_str in files:
-        result_file = FFWResultFile.objects.get(pk=path_str)
-        if "analysis-lps" in (result_file.file.name or ""):
-            total += parse_vt_file(path_str, vt_dispatch, rows, unknown, model_family)
-        else:
-            total += parse_model_file(path_str, model_dispatch, rows, unknown, model_family)
-
+    parse = _parse_vt_data if "analysis-lps" in result_file.file.name else _parse_model_data
+    parse(data, result_file.file.name, rows, unknown)
     return rows, unknown
