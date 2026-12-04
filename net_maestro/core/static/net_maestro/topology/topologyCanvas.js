@@ -222,9 +222,10 @@ const toPayload = (form) => {
 /**
  * Report what keeps a form from being a saveable network, if anything.
  *
- * Four things have to hold: two or more switches, a unique name on each of
- * them, at least one connection, and no connection left without a target. A
- * switch with no connections of its own still passes.
+ * Only the model's own rules apply: at least one switch, a unique name on each
+ * switch, a target on every connection, at least two terminals in total, and no
+ * switch with more ports than the model allows. Anything else the model accepts,
+ * including a switch with no connections or a rate of zero, is allowed here too.
  *
  * @param {Object} form - The editor form model
  * @returns {?string} The first problem found, or null when the form is ready
@@ -233,16 +234,13 @@ const findNetworkProblem = (form) => {
   if (!form) {
     return null;
   }
-  if (form.switches.length < 2) {
-    return 'At least two switches required.';
+  if (!form.switches.length) {
+    return 'At least one switch required.';
   }
   if (findSwitchProblems(form).size) {
     return 'Every switch needs a name of its own.';
   }
   const connections = form.switches.flatMap((item) => item.connections);
-  if (!connections.length) {
-    return 'At least one connection required.';
-  }
   if (connections.some((connection) => !connection.targetId)) {
     return 'At least one connection is incomplete.';
   }
@@ -254,12 +252,6 @@ const findNetworkProblem = (form) => {
     form.switches.some((item) => item.terminals + item.connections.length > MAX_PORTS_PER_SWITCH)
   ) {
     return `No switch may have more than ${MAX_PORTS_PER_SWITCH} terminals and connections combined.`;
-  }
-  if (form.switches.some((item) => item.terminalBandwidth <= 0 || item.switchBuffer <= 0)) {
-    return 'Terminal bandwidth and switch buffer must be greater than zero.';
-  }
-  if (connections.some((connection) => connection.bandwidth <= 0)) {
-    return 'Every connection needs a bandwidth greater than zero.';
   }
   return null;
 };
@@ -597,7 +589,7 @@ export const topologyCanvas = () => {
     /**
      * Report whether there are at least two switches present.
      *
-     * A topology cannot be created without at least two switches.
+     * A connection needs another switch to point at.
      *
      * @returns {boolean} True when there are two or more switches.
      */
