@@ -16,17 +16,14 @@ parametric in the topology's max port count, which is inferred from the payload 
 flag needed. Unknown payload sizes are reported (and dumped as hex with --dump-unknown) but
 do not fail the parse.
 
-Output: one CSV per LP type to stdout (or to <prefix>-<type>.csv with --csv-prefix).
-Exits non-zero on framing errors or truncated input so tests can assert parseability.
+Raises FormatError on framing errors or truncated input.
 
 stdlib only -- no numpy/pandas required.
 """
 
 from __future__ import annotations
 
-import csv
 import struct
-import sys
 
 from net_maestro.core.models import FFWResultFile
 
@@ -206,7 +203,10 @@ FFW_SWITCH_VT_TRAILER = 72  # scalar part of the trailing rollback block
 FFW_PORT_STRIDE = 48  # 4 f64 + 4 i32 per port, in both payloads
 FFW_VT_PORT_TRAILER_STRIDE = 16  # 2 more f64 per port in the VT rollback block
 
-FFW_TERMINAL_MODEL = struct.Struct("<Q4i6d4Q")
+# These counters hold the change since the last sample. In optimistic runs a rollback
+# can make that change negative. The model still writes it as an unsigned number, so
+# read it as signed to get -1 back.
+FFW_TERMINAL_MODEL = struct.Struct("<Q4i6d4q")
 FFW_TERMINAL_MODEL_FIELDS = (
     "terminal_id",
     "attached_switch",
@@ -224,7 +224,7 @@ FFW_TERMINAL_MODEL_FIELDS = (
     "pause_updates_received",
     "rate_updates_received",
 )
-FFW_TERMINAL_VT = struct.Struct("<Q6d4Qd4i")
+FFW_TERMINAL_VT = struct.Struct("<Q6d4qd4i")
 FFW_SWITCH_SCALARS = (
     "shared_buffer_capacity_mbit",
     "shared_buffer_occupancy_mbit",
@@ -239,8 +239,8 @@ FFW_SWITCH_SCALARS = (
     "resume_frames_received",
     "pause_updates_received",
 )
-FFW_SWITCH_MODEL_HEAD = struct.Struct("<Q2i6d6Q")
-FFW_SWITCH_VT_HEAD = struct.Struct("<Q6d6Qd2i")
+FFW_SWITCH_MODEL_HEAD = struct.Struct("<Q2i6d6q")
+FFW_SWITCH_VT_HEAD = struct.Struct("<Q6d6qd2i")
 
 
 def _decode_ffw_terminal_model(payload):
@@ -486,29 +486,6 @@ def parse_vt_file(path, dispatch, rows, unknown, family="auto"):
         row.update(decoder(payload))
         rows.setdefault(lp_type, []).append(row)
     return n
-
-
-def write_csv(rows, csv_prefix):
-    for lp_type, entries in sorted(rows.items()):
-        entries.sort(key=lambda r: (r["ts"], r["lpid"]))
-        # union of keys across entries, preserving first-seen order (vt rows have extras)
-        fields = []
-        for r in entries:
-            for k in r:
-                if k not in fields:
-                    fields.append(k)
-        if csv_prefix:
-            dir = "/tmp/ffw/"  # noqa: A001, S108
-            out = open(f"{dir}{csv_prefix}-{lp_type}.csv", "w", newline="")  # noqa: PTH123, SIM115
-            # out = open(f"{csv_prefix}-{lp_type}.csv", "w", newline="")
-        else:
-            out = sys.stdout  # type: ignore[assignment]
-            out.write(f"# --- {lp_type} ({len(entries)} records) ---\n")
-        writer = csv.DictWriter(out, fieldnames=fields, restval="")
-        writer.writeheader()
-        writer.writerows(entries)
-        if csv_prefix:
-            out.close()
 
 
 def parse_ffw_files(
