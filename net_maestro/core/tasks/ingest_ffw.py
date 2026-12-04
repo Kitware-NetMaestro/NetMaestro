@@ -44,7 +44,7 @@ def run_ffw_ingest_task(ffw_result_files: list[int]) -> None:
                     if lp_type == "ffw-switch":
                         switch_row = FFWSwitchRecord(
                             **sample,
-                            switch_id=row.get("switch_id"),
+                            switch_id=row["switch_id"],
                             num_ports=row.get("num_ports"),
                             shared_buffer_capacity_mbit=row.get("shared_buffer_capacity_mbit"),
                             shared_buffer_occupancy_mbit=row.get("shared_buffer_occupancy_mbit"),
@@ -67,7 +67,7 @@ def run_ffw_ingest_task(ffw_result_files: list[int]) -> None:
                         terminal_records.append(
                             FFWTerminalRecord(
                                 **sample,
-                                terminal_id=row.get("terminal_id"),
+                                terminal_id=row["terminal_id"],
                                 attached_switch=row.get("attached_switch"),
                                 active_flows=row.get("active_flows"),
                                 link_paused=bool(row.get("link_paused", 0)),

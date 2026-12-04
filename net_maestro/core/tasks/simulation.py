@@ -267,7 +267,8 @@ def run_ffw_simulation(  # noqa: PLR0913
     ffw_config_path = Path(config_path or getattr(settings, defaults["config"], ""))
 
     try:
-        run_dir = Path(settings.FFW_OUTPUT_DIR) / f"run-{run.id}-{uuid4().hex[:8]}"
+        output_dir = getattr(settings, "FFW_OUTPUT_DIR", Path(tempfile.gettempdir()) / "ffw_output")
+        run_dir = Path(output_dir) / f"run-{run.id}-{uuid4().hex[:8]}"
         run_config = copy_traffic_config(config_path=ffw_config_path, run_dir=run_dir)
         point_traffic_config_at_topology(
             topology=get_topology(topology_name), config_path=run_config
