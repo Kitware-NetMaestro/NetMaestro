@@ -18,6 +18,9 @@ class Run(models.Model):
     simulation_type = models.CharField(
         max_length=32, choices=SimulationType, default=SimulationType.ESNET
     )
+    # For an FFW run, the topology as it was when the run last executed. Topologies can be
+    # edited afterwards, so this is what the run's results actually describe.
+    topology_snapshot = models.JSONField(null=True, blank=True)
 
     def __str__(self):
         return f"Run {self.id}: {self.name} ({self.status})"

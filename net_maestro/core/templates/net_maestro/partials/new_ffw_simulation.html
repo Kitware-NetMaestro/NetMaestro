@@ -100,10 +100,10 @@
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <label class="form-control w-full">
                 <div class="label">
-                  <span class="label-text">{{ form.topology_name.label }}</span>
+                  <span class="label-text">{{ form.topology.label }}</span>
                 </div>
-                {{ form.topology_name }}
-                {% for error in form.topology_name.errors %}
+                {{ form.topology }}
+                {% for error in form.topology.errors %}
                 <p class="text-error text-sm mt-1">{{ error }}</p>
                 {% endfor %}
               </label>

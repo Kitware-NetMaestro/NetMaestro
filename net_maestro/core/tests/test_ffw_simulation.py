@@ -19,6 +19,7 @@ from net_maestro.core.models import (
     FFWResultFile,
     FFWSwitchRecord,
     FFWTerminalRecord,
+    NetworkTopology,
     Run,
 )
 from net_maestro.core.parsers.ffw_file import (
@@ -125,6 +126,8 @@ def test_copy_traffic_config_copies_the_trace(tmp_path: Path) -> None:
     (tmp_path / "stock" / "traces").mkdir()
     (tmp_path / "stock" / "traces" / "flows.csv").write_text("a,b\n", encoding="utf-8")
 
+    (tmp_path / "run").mkdir()
+
     copy = copy_traffic_config(config_path=config, run_dir=tmp_path / "run")
 
     assert copy == tmp_path / "run" / "traffic.yaml"
@@ -132,8 +135,16 @@ def test_copy_traffic_config_copies_the_trace(tmp_path: Path) -> None:
     assert (tmp_path / "run" / "traces" / "flows.csv").read_text(encoding="utf-8") == "a,b\n"
 
 
+# The working directory of each faked model run, oldest first.
+work_dirs: list[Path] = []
+
+
 def _fake_model(cmd: list[str], *, cwd: str, **_: object) -> subprocess.CompletedProcess:
-    """Stand in for mpirun: write stats files where --stats-path says."""
+    """Stand in for mpirun: write a log, and stats files where --stats-path says."""
+    work_dirs.append(Path(cwd))
+    assert (Path(cwd) / "fluid-flow-wan-3-switch.yaml").is_file()
+    (Path(cwd) / "logs").mkdir(exist_ok=True)
+    (Path(cwd) / "logs" / "terminal-events.csv").write_text(f"run,{len(work_dirs)}\n")
     stats_dir = Path(next(arg for arg in cmd if arg.startswith("--stats-path=")).split("=", 1)[1])
     assert stats_dir.parent == Path(cwd)
     stats_dir.mkdir()
@@ -144,7 +155,8 @@ def _fake_model(cmd: list[str], *, cwd: str, **_: object) -> subprocess.Complete
 
 @pytest.fixture
 def stock_config(tmp_path: Path) -> Iterator[Path]:
-    with override_settings(FFW_OUTPUT_DIR=str(tmp_path / "output"), FFW_BINARY_PATH="ffw"):
+    work_dirs.clear()
+    with override_settings(FFW_BINARY_PATH="ffw"):
         yield _write_config(tmp_path / "stock")
 
 
@@ -156,7 +168,7 @@ def _run_simulation(run: Run, config: Path) -> None:
 
 
 @pytest.mark.django_db
-def test_simulation_runs_on_a_copy_and_ingests(stock_config: Path, tmp_path: Path) -> None:
+def test_simulation_runs_on_a_copy_and_ingests(stock_config: Path) -> None:
     original = stock_config.read_bytes()
     run = Run.objects.create(name="ffw", simulation_type=SimulationType.FFW)
 
@@ -166,9 +178,14 @@ def test_simulation_runs_on_a_copy_and_ingests(stock_config: Path, tmp_path: Pat
     assert run.status == RunStatus.COMPLETED
     assert stock_config.read_bytes() == original
     assert list(stock_config.parent.iterdir()) == [stock_config]
-    (run_dir,) = (tmp_path / "output").iterdir()
-    assert (run_dir / "fluid-flow-wan-3-switch.yaml").is_file()
+    assert not work_dirs[0].exists()
     assert FFWTerminalRecord.objects.filter(result_file__run=run).count() == 2
+    snapshot = run.topology_snapshot
+    assert snapshot is not None
+    assert snapshot["name"] == "fluid-flow-wan-3-switch"
+    assert len(snapshot["switches"]) == 3
+    (log,) = run.ffw_logs.all()
+    assert (log.kind, log.file_name, log.content) == ("terminal", "terminal-events.csv", "run,1\n")
 
 
 @pytest.mark.django_db
@@ -181,6 +198,42 @@ def test_rerun_replaces_previous_results(stock_config: Path) -> None:
 
     assert run.ffw_result_files.count() == 2
     assert FFWTerminalRecord.objects.filter(result_file__run=run).count() == 2
+    (log,) = run.ffw_logs.all()
+    assert log.content == "run,2\n"
+    assert log.updated_at > log.created_at
+
+
+@pytest.mark.django_db
+def test_snapshot_keeps_the_topology_a_run_used(stock_config: Path) -> None:
+    run = Run.objects.create(name="ffw", simulation_type=SimulationType.FFW)
+    with mock.patch("net_maestro.core.services.ffw.subprocess.run", side_effect=_fake_model):
+        _run_simulation(run, stock_config)
+
+    record = NetworkTopology.objects.get(name="fluid-flow-wan-3-switch")
+    record.switches = record.switches[:2]
+    record.save()
+
+    run.refresh_from_db()
+    assert run.topology_snapshot is not None
+    assert len(run.topology_snapshot["switches"]) == 3
+
+
+@pytest.mark.django_db
+def test_logs_are_kept_when_the_model_fails(stock_config: Path) -> None:
+    run = Run.objects.create(name="ffw", simulation_type=SimulationType.FFW)
+
+    def failing_model(cmd: list[str], *, cwd: str, **_: object) -> None:
+        (Path(cwd) / "logs").mkdir(exist_ok=True)
+        (Path(cwd) / "logs" / "terminal-events.csv").write_text("partial\n")
+        work_dirs.append(Path(cwd))
+        raise subprocess.CalledProcessError(1, cmd, output="", stderr="tw_error")
+
+    with mock.patch("net_maestro.core.services.ffw.subprocess.run", side_effect=failing_model):
+        _run_simulation(run, stock_config)
+
+    assert run.status == RunStatus.FAILED
+    assert run.ffw_logs.get().content == "partial\n"
+    assert not work_dirs[0].exists()
 
 
 @pytest.mark.django_db

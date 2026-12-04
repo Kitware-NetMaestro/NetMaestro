@@ -30,7 +30,7 @@ Commands that queue work on Celery (everything except `ingest_topology` and `run
 ./manage.py ingest_topology path/to/my-topology.yaml
 ```
 
-Validates a fluid-flow WAN topology YAML file, saves it to `data/topologies/` (so it appears on the Topology page and in the FFW simulation form), and creates a switch component for each new combination of terminal bandwidth and switch buffer. The topology is named after the file, and the command stops if a topology with that name already exists.
+Validates a fluid-flow WAN topology YAML file, saves it to the database (so it appears on the Topology page and in the FFW simulation form), and creates a switch component for each new combination of terminal bandwidth and switch buffer. The topology is named after the file, and the command stops if a topology with that name already exists.
 
 ### Ingest simulation results: `data_ingest` and `ingest_ffw`
 
@@ -68,7 +68,7 @@ Runs the PHOLD model bundled in the image, then creates a run and ingests its ou
     --sync 2 --np 4
 ```
 
-Runs the FFW model on a topology from `data/topologies/` (by name, without `.yaml`), then stores and ingests its results. `--traffic` is `random` or `trace` and picks the model binary and traffic config from the `DJANGO_FFW_*` settings in `dev/.env.docker-compose`. The command waits for the simulation to finish. Conservative synchronization (`--sync 2`) with 2–4 MPI processes (`--np`) is the fastest setting for the bundled topologies.
+Runs the FFW model on a saved topology (by name), then stores and ingests its results. `--traffic` is `random` or `trace` and picks the model binary and traffic config from the `DJANGO_FFW_*` settings in `dev/.env.docker-compose`. The command waits for the simulation to finish. Conservative synchronization (`--sync 2`) with 2–4 MPI processes (`--np`) is the fastest setting for the bundled topologies.
 
 ## Features
 

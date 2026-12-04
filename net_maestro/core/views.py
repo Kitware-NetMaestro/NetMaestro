@@ -392,7 +392,7 @@ def run_saved_simulation(request: HttpRequest, run_id: int) -> HttpResponse:
 
 def _get_latest_ffw_config_or_404(run_id: int) -> FFWSimulationConfig:
     config = (
-        FFWSimulationConfig.objects.select_related("run")
+        FFWSimulationConfig.objects.select_related("run", "topology")
         .filter(run_id=run_id)
         .order_by("-id")
         .first()
@@ -405,7 +405,7 @@ def _get_latest_ffw_config_or_404(run_id: int) -> FFWSimulationConfig:
 def _run_ffw(run: Run, config: FFWSimulationConfig) -> None:
     run_ffw_simulation.delay(
         run_id=run.id,
-        topology_name=config.topology_name,
+        topology_name=config.topology.name,
         traffic=config.traffic,
         np=config.np,
         sync=config.sync,
@@ -488,7 +488,7 @@ def saved_simulations(request: HttpRequest) -> HttpResponse:
     # the number of saved configs makes this a real usability concern.
     configs: list[PHOLDSimulationConfig | FFWSimulationConfig] = [
         *PHOLDSimulationConfig.objects.select_related("run"),
-        *FFWSimulationConfig.objects.select_related("run"),
+        *FFWSimulationConfig.objects.select_related("run", "topology"),
     ]
     configs.sort(key=lambda config: config.run.created, reverse=True)
     context: dict[str, object] = {"configs": configs}
