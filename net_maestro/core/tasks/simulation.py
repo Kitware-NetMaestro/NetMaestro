@@ -23,6 +23,7 @@ from net_maestro.core.parsers.ross_binary_file import ROSSFile as SimulationFile
 from net_maestro.core.services.ffw import (
     FFW_STATS_FILES,
     FFW_TRAFFIC_DEFAULTS,
+    copy_traffic_config,
     execute_ffw_model,
     point_traffic_config_at_topology,
 )
@@ -249,9 +250,9 @@ def run_ffw_simulation(  # noqa: PLR0913
 ) -> None:
     """Execute FFW simulation on a topology and update run status.
 
-    The traffic config (`config_path`, or the stock one for `traffic`) is
-    rewritten in place to point at the topology, and the model runs from the
-    config's directory.
+    The traffic config (`config_path`, or the stock one for `traffic`) is copied into
+    a new directory for this run and pointed at the topology there, and the model runs
+    from that directory.
     """
     run = Run.objects.get(pk=run_id)
     run.status = RunStatus.RUNNING
@@ -262,8 +263,10 @@ def run_ffw_simulation(  # noqa: PLR0913
     ffw_config_path = Path(config_path or getattr(settings, defaults["config"], ""))
 
     try:
+        run_dir = Path(settings.FFW_OUTPUT_DIR) / f"run-{run.id}-{uuid4().hex[:8]}"
+        run_config = copy_traffic_config(config_path=ffw_config_path, run_dir=run_dir)
         point_traffic_config_at_topology(
-            topology=get_topology(topology_name), config_path=ffw_config_path
+            topology=get_topology(topology_name), config_path=run_config
         )
         stats_dir = execute_ffw_model(
             np=np,
@@ -273,10 +276,10 @@ def run_ffw_simulation(  # noqa: PLR0913
             rt_interval=rt_interval,
             vt_interval=vt_interval,
             vt_samp_end=vt_samp_end,
-            config_path=str(ffw_config_path),
-            working_dir=str(ffw_config_path.parent),
+            config_path=str(run_config),
+            working_dir=str(run_dir),
             binary_path=ffw_binary_path,
-            stats_dir=Path(settings.FFW_OUTPUT_DIR) / f"run-{run.id}-{uuid4().hex[:8]}",
+            stats_dir=run_dir / "stats",
         )
         with transaction.atomic():
             # A re-run replaces the run's previous results rather than adding to them.

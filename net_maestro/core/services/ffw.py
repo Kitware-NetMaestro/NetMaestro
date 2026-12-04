@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import csv
 import logging
+from pathlib import Path
+import shutil
 import subprocess
 from typing import TYPE_CHECKING, Any
 
@@ -11,8 +13,6 @@ from net_maestro.core.constants import FFWTrafficMode
 from net_maestro.core.topology import SWITCH_LP_NAME
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from net_maestro.core.topology import Topology
 
 logger = logging.getLogger(__name__)
@@ -78,6 +78,23 @@ def _check_trace(path: Path, terminal_count: int) -> None:
                         f"{path.name} line {line}: {column} {terminal} is outside this "
                         f"topology's terminals 0-{terminal_count - 1}"
                     )
+
+
+def copy_traffic_config(*, config_path: Path, run_dir: Path) -> Path:
+    """Copy a traffic config, and the trace it names, into a new `run_dir`.
+
+    The model reads the trace and writes the topology and its logs relative to the
+    config, so a run that uses the copy never touches the original or another run's files.
+    """
+    run_dir.mkdir(parents=True)
+    run_config = run_dir / config_path.name
+    shutil.copyfile(config_path, run_config)
+    config = yaml.safe_load(run_config.read_text(encoding="utf-8"))
+    trace = config["sections"]["fluid_flow_wan"].get("traffic_trace_file")
+    if trace and not Path(trace).is_absolute():
+        (run_dir / trace).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(config_path.parent / trace, run_dir / trace)
+    return run_config
 
 
 def point_traffic_config_at_topology(*, topology: Topology, config_path: Path) -> None:
