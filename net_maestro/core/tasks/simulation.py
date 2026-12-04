@@ -26,6 +26,7 @@ from net_maestro.core.services.ffw import (
     copy_traffic_config,
     execute_ffw_model,
     point_traffic_config_at_topology,
+    traffic_end_ns,
 )
 from net_maestro.core.tasks.ingest_ffw import run_ffw_ingest_task
 from net_maestro.core.topology import get_topology
@@ -244,7 +245,7 @@ def run_ffw_simulation(  # noqa: PLR0913
     num_gvt: int = 1,
     rt_interval: int = 1,
     vt_interval: int = 100_000_000,
-    vt_samp_end: int = 17_000_000_000,
+    vt_samp_end: int | None = None,
     binary_path: str = "",
     config_path: str = "",
 ) -> None:
@@ -253,6 +254,9 @@ def run_ffw_simulation(  # noqa: PLR0913
     The traffic config (`config_path`, or the stock one for `traffic`) is copied into
     a new directory for this run and pointed at the topology there, and the model runs
     from that directory.
+
+    Virtual-time sampling stops at `vt_samp_end` ns, by default one sample interval
+    after the traffic ends.
     """
     run = Run.objects.get(pk=run_id)
     run.status = RunStatus.RUNNING
@@ -268,6 +272,8 @@ def run_ffw_simulation(  # noqa: PLR0913
         point_traffic_config_at_topology(
             topology=get_topology(topology_name), config_path=run_config
         )
+        if vt_samp_end is None:
+            vt_samp_end = traffic_end_ns(run_config) + vt_interval
         stats_dir = execute_ffw_model(
             np=np,
             sync=sync,

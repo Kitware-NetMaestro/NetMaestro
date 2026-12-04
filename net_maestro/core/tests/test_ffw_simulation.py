@@ -204,3 +204,17 @@ def test_missing_stats_files_mark_run_failed(stock_config: Path) -> None:
 
     assert run.status == RunStatus.FAILED
     assert not run.ffw_result_files.exists()
+
+
+@pytest.mark.django_db
+def test_sampling_stops_just_after_the_traffic(stock_config: Path) -> None:
+    """2 send intervals plus the model's default 20 drain intervals, 1 s each."""
+    run = Run.objects.create(name="ffw", simulation_type=SimulationType.FFW)
+
+    with mock.patch(
+        "net_maestro.core.services.ffw.subprocess.run", side_effect=_fake_model
+    ) as model:
+        _run_simulation(run, stock_config)
+
+    cmd = model.call_args.args[0]
+    assert "--vt-samp-end=22100000000" in cmd
