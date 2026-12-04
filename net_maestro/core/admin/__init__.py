@@ -9,8 +9,10 @@ from .ffw_results import (
     FFWSwitchRecordAdmin,
     FFWTerminalRecordAdmin,
 )
+from .ffw_run_log import FFWRunLogAdmin
 from .model_file import ModelFileAdmin
 from .model_record import ModelRecordAdmin
+from .network_topology import NetworkTopologyAdmin
 from .phold_simulation_config import PHOLDSimulationConfigAdmin
 from .phold_simulation_lp_record import PHOLDSimulationLpRecordAdmin
 from .run import RunAdmin
@@ -25,10 +27,12 @@ __all__ = [
     "EventRecordAdmin",
     "FFWPortRecordAdmin",
     "FFWResultFileAdmin",
+    "FFWRunLogAdmin",
     "FFWSwitchRecordAdmin",
     "FFWTerminalRecordAdmin",
     "ModelFileAdmin",
     "ModelRecordAdmin",
+    "NetworkTopologyAdmin",
     "PHOLDSimulationConfigAdmin",
     "PHOLDSimulationLpRecordAdmin",
     "RunAdmin",

@@ -8,8 +8,13 @@ from typing import Any
 from django import forms
 
 from .base_models import BASE_MODEL_BY_NAME, BASE_MODEL_REGISTRY
-from .models import ComponentModel, FFWSimulationConfig, PHOLDSimulationConfig
-from .topology import list_topologies
+from .models import (
+    ComponentModel,
+    FFWSimulationConfig,
+    NetworkTopology,
+    PHOLDSimulationConfig,
+)
+from .topology import from_record
 
 
 class ComponentModelForm(forms.ModelForm):
@@ -79,8 +84,10 @@ class ComponentModelForm(forms.ModelForm):
         return cleaned
 
 
-def _topology_choices() -> list[tuple[str, str]]:
-    return [(t.name, f"{t.label} ({t.summary()})") for t in list_topologies()]
+class _TopologyChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, obj: NetworkTopology) -> str:
+        topology = from_record(obj)
+        return f"{topology.label} ({topology.summary()})"
 
 
 class FFWSimulationForm(forms.ModelForm):
@@ -96,15 +103,15 @@ class FFWSimulationForm(forms.ModelForm):
         required=False,
         widget=forms.Textarea(attrs={"class": "textarea textarea-bordered w-full", "rows": 2}),
     )
-    topology_name = forms.ChoiceField(
+    topology = _TopologyChoiceField(
         label="Topology",
-        choices=_topology_choices,
+        queryset=NetworkTopology.objects.order_by("name"),
         widget=forms.Select(attrs={"class": "select select-bordered w-full"}),
     )
 
     class Meta:
         model = FFWSimulationConfig
-        fields = ["topology_name", "traffic", "np", "sync"]
+        fields = ["topology", "traffic", "np", "sync"]
         labels = {"np": "MPI Processes", "sync": "Synchronization Protocol"}
         widgets = {
             "traffic": forms.Select(attrs={"class": "select select-bordered w-full"}),
