@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from django.urls import reverse
 import pytest
 
 if TYPE_CHECKING:
@@ -357,3 +358,11 @@ def test_anonymous_requests_cannot_update(api_client: APIClient, no_topologies: 
 
     assert resp.status_code == 401
     assert NetworkTopology.objects.filter(name="two-switch").exists()
+
+
+def test_topology_page_lists_the_saved_topologies(api_client: APIClient) -> None:
+    resp = api_client.get(reverse("topology-partial"))
+
+    assert resp.status_code == 200
+    assert 'data-url="/api/v1/topologies/fluid-flow-wan-8-switch"' in resp.text
+    assert "Save as new" in resp.text
