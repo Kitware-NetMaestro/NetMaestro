@@ -219,6 +219,12 @@ def _parse(topo_name: str, path: Path) -> Topology:
     switch_entries = (document.get("topology") or {}).get("switches")
     if not isinstance(switch_entries, dict):
         raise NotATopologyError(f"{path.name} has no topology.switches mapping")
+    # The name ends up in URLs, so a file such as "ffw.v2.yaml" must not be listed.
+    if not _NAME_RE.match(topo_name):
+        raise TopologyError(
+            f"{path.name}: a topology name may only contain letters, numbers, dashes, "
+            "and underscores"
+        )
 
     switches: list[Switch] = []
     links: list[Link] = []
