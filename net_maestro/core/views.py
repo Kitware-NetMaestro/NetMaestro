@@ -557,11 +557,7 @@ def model_create(request: HttpRequest) -> HttpResponse:
 
 
 def topology_page(request: HttpRequest) -> HttpResponse:
-    """Render the topology page with the presets available to preview.
-
-    TODO: Replace the read-only preset dropdown with database-backed topologies once
-    Topology models exist.
-    """
+    """Render the topology page: the saved topologies, to view, edit, or save as new."""
     context: dict[str, object] = {"topologies": list_topologies()}
     partial_template = "net_maestro/partials/topology.html"
     if request.headers.get("HX-Request"):
@@ -584,16 +580,6 @@ def page_view(
     context: dict[str, object] = {}
     if partial == "analysis":
         context.update(_filtered_runs(request))
-    if partial == "configuration":
-        db_components = [
-            _component_to_card(c) for c in ComponentModel.objects.order_by("-created_at")
-        ]
-        context.update(
-            {
-                "base_models": _base_models_sidebar_context(),
-                "custom_components": db_components,
-            }
-        )
     if request.headers.get("HX-Request"):
         return render(request, partial_template, context)
     context.update({"active_page": active_page, "partial_template": partial_template})
