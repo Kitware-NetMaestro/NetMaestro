@@ -146,6 +146,10 @@
 
         <div class="modal-action">
           <button type="button" class="btn" @click="$refs.editorDialog.close()">Cancel</button>
+          <button type="button" class="btn" x-show="editingName" @click="saveEditor(true)"
+                  :disabled="saving || nameTaken(true) || !editor.name.trim() || networkProblem">
+            Save as new
+          </button>
           <button type="submit" class="btn btn-primary"
                   :disabled="saving || nameTaken() || !editor.name.trim() || networkProblem">
             <span class="loading loading-spinner loading-xs" x-show="saving" x-cloak></span>

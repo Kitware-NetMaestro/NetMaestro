@@ -6,7 +6,7 @@
       <div>
         <h1 class="text-3xl font-semibold">Topology</h1>
         <p class="text-[12.5px] leading-relaxed mt-1" style="color:var(--text-dim);">
-          Preview a network topology.
+          View, edit, and create network topologies.
         </p>
       </div>
       <fieldset>
@@ -60,6 +60,7 @@
           <div>
             <h2 class="card-title" x-text="topology?.label"></h2>
             <p class="text-[12.5px]" style="color:var(--text-dim);" x-text="topology?.summary"></p>
+            <p class="text-[12.5px]" style="color:var(--text-dim);" x-text="updatedText()"></p>
           </div>
           <button type="button" class="btn btn-ghost btn-sm" @click="fitToView()">
             <i class="ri-fullscreen-line" aria-hidden="true"></i>

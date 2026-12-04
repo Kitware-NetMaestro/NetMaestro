@@ -356,6 +356,8 @@ export const topologyCanvas = () => {
     error: null,
     topology: null,
     editor: null,
+    // Name of the topology the editor was opened on, or null when creating one.
+    editingName: null,
     saving: false,
     saveError: null,
     switchComponents: [],
@@ -428,6 +430,7 @@ export const topologyCanvas = () => {
     async openEditor(isNew) {
       await this.fetchSwitchComponents();
       this.editor = isNew ? blankForm() : toForm(this.topology);
+      this.editingName = isNew ? null : this.topology.name;
       this.saveError = null;
       this.$refs.editorDialog.showModal();
     },
@@ -573,16 +576,20 @@ export const topologyCanvas = () => {
     },
 
     /**
-     * Report whether the name in the editor is already used by a topology.
+     * Report whether the name in the editor is already used by another topology.
      *
-     * Each topology is a file named after it, so a name can only be used once.
-     * The server enforces this too; checking here keeps the Save button from
-     * promising something that will fail.
+     * Names are unique. The server enforces this too; checking here keeps a save
+     * button from promising something that will fail. Saving over the topology
+     * being edited keeps its own name, but a new copy needs a different one.
      *
+     * @param {boolean} asNew - True when checking for "Save as new"
      * @returns {boolean} True when the dropdown already lists this name
      */
-    nameTaken() {
+    nameTaken(asNew = false) {
       const name = this.editor?.name.trim();
+      if (!asNew && name === this.editingName) {
+        return false;
+      }
       return [...this.$refs.picker.options].some((option) => option.value === name);
     },
 
@@ -649,17 +656,23 @@ export const topologyCanvas = () => {
     },
 
     /**
-     * Save the editor contents as a new topology, then select and draw it.
+     * Save the editor contents, then select and draw the result.
+     *
+     * Updates the topology being edited, or creates a new one when there is none
+     * or when `asNew` is set.
+     *
+     * @param {boolean} asNew - True to save a new topology even when editing one
      */
-    async saveEditor() {
+    async saveEditor(asNew = false) {
       if (this.saving || !this.editor) {
         return;
       }
+      const updating = this.editingName !== null && !asNew;
       this.saving = true;
       this.saveError = null;
       try {
-        const response = await fetch(this.$root.dataset.createUrl, {
-          method: 'POST',
+        const response = await fetch(updating ? this.topology.url : this.$root.dataset.createUrl, {
+          method: updating ? 'PUT' : 'POST',
           headers: {
             'Content-Type': 'application/json',
             'X-CSRFToken': this.$root.querySelector('[name=csrfmiddlewaretoken]').value,
@@ -671,8 +684,9 @@ export const topologyCanvas = () => {
           return;
         }
         const saved = await response.json();
+        const replacing = updating ? this.editingName : null;
         this.$refs.editorDialog.close();
-        this.selectSaved(saved);
+        this.selectSaved(saved, replacing);
       } catch (error) {
         this.saveError = `Could not save topology: ${error.message}`;
       } finally {
@@ -681,16 +695,33 @@ export const topologyCanvas = () => {
     },
 
     /**
-     * Add a freshly saved topology to the dropdown and preview it.
+     * Put a freshly saved topology in the dropdown and preview it.
      *
-     * @param {Object} saved - Value from the topology create endpoint
+     * @param {Object} saved - Value from the topology create or update endpoint
+     * @param {?string} replacing - Name of the dropdown entry it replaces, if any
      */
-    selectSaved(saved) {
+    selectSaved(saved, replacing) {
       const picker = this.$refs.picker;
       const option = new Option(`${saved.label} — ${saved.summary}`, saved.name, false, true);
       option.dataset.url = saved.url;
-      picker.add(option);
+      const old = [...picker.options].find((item) => item.value === replacing);
+      if (old) {
+        old.replaceWith(option);
+        option.selected = true;
+      } else {
+        picker.add(option);
+      }
       this.select(picker);
+    },
+
+    /**
+     * Describe when the loaded topology was last saved.
+     *
+     * @returns {string} Text such as "Updated 12/4/2026, 3:15:00 PM", or ""
+     */
+    updatedText() {
+      const updated = this.topology?.updated_at;
+      return updated ? `Updated ${new Date(updated).toLocaleString()}` : '';
     },
 
     /**
