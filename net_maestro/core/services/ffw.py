@@ -124,6 +124,20 @@ def point_traffic_config_at_topology(*, topology: Topology, config_path: Path) -
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
 
 
+def traffic_end_ns(config_path: Path) -> int:
+    """Return the virtual time, in ns, at which the config's traffic has finished.
+
+    The model runs num_send_intervals + num_drain_intervals intervals of
+    interval_seconds each; missing values take the model's defaults.
+    """
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    section = config["sections"]["fluid_flow_wan"]
+    intervals = int(section.get("num_send_intervals", 20)) + max(
+        int(section.get("num_drain_intervals", 20)), 0
+    )
+    return round(intervals * float(section.get("interval_seconds", 1.0)) * 1e9)
+
+
 def execute_ffw_model(  # noqa: PLR0913
     *,
     np: int,

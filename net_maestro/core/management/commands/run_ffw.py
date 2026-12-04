@@ -99,7 +99,13 @@ def _create_or_update_run(
     default=1,
 )
 @click.option("--vt-interval", "vt_interval", type=int, default=100_000_000)
-@click.option("--vt-samp-end", "vt_samp_end", type=int, default=17_000_000_000)
+@click.option(
+    "--vt-samp-end",
+    "vt_samp_end",
+    type=int,
+    default=None,
+    help="When virtual-time sampling stops, in ns. Defaults to just after the traffic ends.",
+)
 @click.option(
     "--config-path",
     "config_path",
@@ -141,7 +147,7 @@ def run_ffw(  # noqa: PLR0913
     num_gvt: int,
     rt_interval: int,
     vt_interval: int,
-    vt_samp_end: int,
+    vt_samp_end: int | None,
     config_path: Path,
     topology_name: str,
     traffic: str,
