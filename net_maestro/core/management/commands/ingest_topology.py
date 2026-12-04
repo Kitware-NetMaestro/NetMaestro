@@ -14,7 +14,6 @@ import djclick as click
 from net_maestro.core.models import ComponentModel
 from net_maestro.core.topology import (
     SWITCH_LP_NAME,
-    DuplicateTopologyError,
     Topology,
     TopologyError,
     _parse,
@@ -45,7 +44,7 @@ def command(*, path: Path) -> None:
 
     try:
         saved = save_topology(topology)
-    except DuplicateTopologyError as exc:
+    except TopologyError as exc:
         raise click.ClickException(str(exc)) from exc
 
     click.echo(f"Saved topology: {saved.name}")
