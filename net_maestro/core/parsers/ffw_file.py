@@ -270,6 +270,7 @@ def parse_ffw_file(
         data = f.read()
     rows: dict[str, list[dict]] = {}
     unknown: list[tuple[str, int, bytes]] = []
-    parse = _parse_vt_data if "analysis-lps" in result_file.file.name else _parse_model_data
-    parse(data, result_file.file.name, rows, unknown)
+    name = result_file.file.name or ""
+    parse = _parse_vt_data if "analysis-lps" in name else _parse_model_data
+    parse(data, name, rows, unknown)
     return rows, unknown
