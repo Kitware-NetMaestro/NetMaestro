@@ -6,15 +6,12 @@ from typing import TYPE_CHECKING, Any
 
 from django.urls import reverse
 import pytest
-import yaml
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
-    from pytest_django.fixtures import SettingsWrapper
     from rest_framework.test import APIClient
 
 from net_maestro.core import topology
+from net_maestro.core.models import NetworkTopology
 from net_maestro.core.tests.factories import UserFactory
 
 # Saving needs an authenticated user, which needs the database.
@@ -44,10 +41,9 @@ PAYLOAD: dict[str, Any] = {
 
 
 @pytest.fixture
-def topology_dir(tmp_path: Path, settings: SettingsWrapper) -> Path:
-    """Point the topology directory at an empty temporary directory."""
-    settings.TOPOLOGY_DIR = tmp_path
-    return tmp_path
+def no_topologies() -> None:
+    """Start without the presets the migrations load."""
+    NetworkTopology.objects.all().delete()
 
 
 @pytest.fixture
@@ -56,31 +52,21 @@ def api_client(api_client: APIClient) -> APIClient:
     return api_client
 
 
-def test_save_writes_topology_yaml(api_client: APIClient, topology_dir: Path) -> None:
+def test_save_stores_the_topology(api_client: APIClient, no_topologies: None) -> None:
     resp = api_client.post(URL, PAYLOAD, format="json")
 
     assert resp.status_code == 201
-    document = yaml.safe_load((topology_dir / "two-switch.yaml").read_text())
-    assert document == {
-        "topology": {
-            "switches": {
-                "A": {
-                    "terminals": 2,
-                    "terminal_bandwidth": "100 Gbps",
-                    "switch_buffer": "64 Gb",
-                    "connections": {"B": "18.3324 Gbps"},
-                },
-                "B": {
-                    "terminals": 1,
-                    "terminal_bandwidth": "100 Gbps",
-                    "switch_buffer": "64 Gb",
-                },
-            }
-        }
-    }
+    record = NetworkTopology.objects.get(name="two-switch")
+    assert record.switches == [
+        {"name": "A", "terminals": 2, "terminal_bandwidth_gbps": 100, "switch_buffer_gb": 64},
+        {"name": "B", "terminals": 1, "terminal_bandwidth_gbps": 100, "switch_buffer_gb": 64},
+    ]
+    assert record.links == [{"source": "A", "target": "B", "bandwidth_gbps": 18.3324}]
+    assert resp.data["created_at"] == record.created_at.isoformat()
+    assert resp.data["updated_at"] == record.updated_at.isoformat()
 
 
-def test_saved_topology_is_immediately_listed(api_client: APIClient, topology_dir: Path) -> None:
+def test_saved_topology_is_immediately_listed(api_client: APIClient, no_topologies: None) -> None:
     resp = api_client.post(URL, PAYLOAD, format="json")
 
     assert resp.data["url"] == "/api/v1/topologies/two-switch"
@@ -96,7 +82,7 @@ def test_saved_topology_is_immediately_listed(api_client: APIClient, topology_di
 
 
 def test_simulation_inputs_number_terminals_in_switch_order(
-    api_client: APIClient, topology_dir: Path
+    api_client: APIClient, no_topologies: None
 ) -> None:
     uneven = [
         {**PAYLOAD["switches"][0], "terminals": 1},
@@ -121,68 +107,27 @@ def test_simulation_inputs_number_terminals_in_switch_order(
 
 
 def test_simulation_inputs_for_an_unknown_topology(
-    api_client: APIClient, topology_dir: Path
+    api_client: APIClient, no_topologies: None
 ) -> None:
     assert api_client.get(f"{URL}/nope/simulation-inputs").status_code == 404
 
 
-def test_checked_in_preset_reads_as_gigabits(
-    api_client: APIClient, settings: SettingsWrapper
-) -> None:
-    settings.TOPOLOGY_DIR = settings.BASE_DIR / "data" / "topologies"
+def test_presets_are_loaded_by_the_migrations(api_client: APIClient) -> None:
     resp = api_client.get("/api/v1/topologies/fluid-flow-wan-3-switch")
 
     assert resp.status_code == 200
     assert resp.data["switches"][0]["terminal_bandwidth_gbps"] == 100
     assert resp.data["switches"][0]["switch_buffer_gb"] == 64
     assert resp.data["links"][0]["bandwidth_gbps"] == 30
-
-
-def test_other_yaml_in_the_directory_is_ignored(api_client: APIClient, topology_dir: Path) -> None:
-    (topology_dir / "fluid-flow-wan-random-traffic.yaml").write_text(
-        "topology:\n  format: groups\n  groups:\n    FLUID_FLOW_WAN_GRP:\n      repetitions: 1\n"
-    )
-    api_client.post(URL, PAYLOAD, format="json")
-
-    assert [t.name for t in topology.list_topologies()] == ["two-switch"]
-
-
-def test_unparseable_yaml_does_not_break_the_listing(
-    api_client: APIClient, topology_dir: Path
-) -> None:
-    (topology_dir / "broken.yaml").write_text("topology:\n  switches:\n    A: [unclosed\n")
-    api_client.post(URL, PAYLOAD, format="json")
-
-    assert [t.name for t in topology.list_topologies()] == ["two-switch"]
-
-
-def test_file_names_that_cannot_be_topology_names_are_skipped(
-    api_client: APIClient, topology_dir: Path
-) -> None:
-    """The page links to each topology by name, so a dotted file name must not reach it."""
-    (topology_dir / "ffw.v2.yaml").write_text(
-        "topology:\n  switches:\n    A:\n      terminals: 2\n"
-    )
-    api_client.post(URL, PAYLOAD, format="json")
-
-    assert [t.name for t in topology.list_topologies()] == ["two-switch"]
-    assert api_client.get(reverse("topology-partial")).status_code == 200
-
-
-@pytest.mark.parametrize("terminals", ["lots", -1])
-def test_bad_terminal_counts_do_not_break_the_listing(
-    api_client: APIClient, topology_dir: Path, terminals: object
-) -> None:
-    (topology_dir / "bad-terminals.yaml").write_text(
-        f"topology:\n  switches:\n    A:\n      terminals: {terminals}\n"
-    )
-    api_client.post(URL, PAYLOAD, format="json")
-
-    assert [t.name for t in topology.list_topologies()] == ["two-switch"]
+    assert {t.name for t in topology.list_topologies()} == {
+        "fluid-flow-wan-3-switch",
+        "fluid-flow-wan-8-switch",
+        "fluid-flow-wan-16-switch",
+    }
 
 
 def test_topologies_are_listed_by_switch_count_then_name(
-    api_client: APIClient, topology_dir: Path
+    api_client: APIClient, no_topologies: None
 ) -> None:
     three_switches = [*PAYLOAD["switches"], {**PAYLOAD["switches"][1], "name": "C"}]
     api_client.post(URL, {**PAYLOAD, "name": "zulu"}, format="json")
@@ -192,23 +137,23 @@ def test_topologies_are_listed_by_switch_count_then_name(
     assert [t.name for t in topology.list_topologies()] == ["alpha", "zulu", "trio"]
 
 
-def test_anonymous_requests_cannot_save(api_client: APIClient, topology_dir: Path) -> None:
+def test_anonymous_requests_cannot_save(api_client: APIClient, no_topologies: None) -> None:
+    """Saving changes what every simulation can run, so it needs a user."""
     api_client.force_authenticate(user=None)
 
     resp = api_client.post(URL, PAYLOAD, format="json")
 
     assert resp.status_code == 401
-    assert list(topology_dir.iterdir()) == []
+    assert not NetworkTopology.objects.exists()
 
 
-def test_duplicate_name_is_rejected(api_client: APIClient, topology_dir: Path) -> None:
+def test_duplicate_name_is_rejected(api_client: APIClient, no_topologies: None) -> None:
     api_client.post(URL, PAYLOAD, format="json")
-    before = (topology_dir / "two-switch.yaml").read_text()
 
     resp = api_client.post(URL, {**PAYLOAD, "switches": [_switch()]}, format="json")
 
     assert resp.status_code == 409
-    assert (topology_dir / "two-switch.yaml").read_text() == before
+    assert len(NetworkTopology.objects.get(name="two-switch").switches) == 2
 
 
 def _switch(**overrides: Any) -> dict[str, Any]:
@@ -231,7 +176,7 @@ def _switch(**overrides: Any) -> dict[str, Any]:
 )
 def test_non_gigabit_values_are_rejected(
     api_client: APIClient,
-    topology_dir: Path,
+    no_topologies: None,
     invalid: dict[str, Any],
     message: str,
 ) -> None:
@@ -239,7 +184,7 @@ def test_non_gigabit_values_are_rejected(
 
     assert resp.status_code == 400
     assert message in str(resp.data[0])
-    assert list(topology_dir.iterdir()) == []
+    assert not NetworkTopology.objects.exists()
 
 
 @pytest.mark.parametrize(
@@ -258,7 +203,7 @@ def test_non_gigabit_values_are_rejected(
 )
 def test_invalid_topology_is_rejected(
     api_client: APIClient,
-    topology_dir: Path,
+    no_topologies: None,
     invalid: dict[str, Any],
     message: str,
 ) -> None:
@@ -266,7 +211,7 @@ def test_invalid_topology_is_rejected(
 
     assert resp.status_code == 400
     assert message in str(resp.data[0])
-    assert list(topology_dir.iterdir()) == []
+    assert not NetworkTopology.objects.exists()
 
 
 SWITCH_B = PAYLOAD["switches"][1]
@@ -312,7 +257,7 @@ SWITCH_B = PAYLOAD["switches"][1]
 )
 def test_topologies_the_model_rejects_are_not_saved(
     api_client: APIClient,
-    topology_dir: Path,
+    no_topologies: None,
     invalid: dict[str, Any],
     message: str,
 ) -> None:
@@ -320,7 +265,7 @@ def test_topologies_the_model_rejects_are_not_saved(
 
     assert resp.status_code == 400
     assert message in str(resp.data[0])
-    assert list(topology_dir.iterdir()) == []
+    assert not NetworkTopology.objects.exists()
 
 
 @pytest.mark.parametrize(
@@ -342,9 +287,82 @@ def test_topologies_the_model_rejects_are_not_saved(
     ],
 )
 def test_topologies_the_model_accepts_are_saved(
-    api_client: APIClient, topology_dir: Path, tolerated: dict[str, Any]
+    api_client: APIClient, no_topologies: None, tolerated: dict[str, Any]
 ) -> None:
     """Only the model's own rules are enforced; these all load and run."""
     resp = api_client.post(URL, {**PAYLOAD, **tolerated}, format="json")
 
     assert resp.status_code == 201
+
+
+def test_update_replaces_the_topology_in_place(api_client: APIClient, no_topologies: None) -> None:
+    created = api_client.post(URL, PAYLOAD, format="json").data
+    record = NetworkTopology.objects.get(name="two-switch")
+    switches = [PAYLOAD["switches"][0], {**SWITCH_B, "terminals": 5}]
+
+    resp = api_client.put(created["url"], {**PAYLOAD, "switches": switches}, format="json")
+
+    assert resp.status_code == 200
+    assert resp.data["summary"] == "2 switches, 7 terminals, 1 links"
+    updated = NetworkTopology.objects.get(name="two-switch")
+    assert updated.pk == record.pk
+    assert updated.switches[1]["terminals"] == 5
+    assert updated.created_at == record.created_at
+    assert updated.updated_at > record.updated_at
+
+
+def test_update_can_rename(api_client: APIClient, no_topologies: None) -> None:
+    api_client.post(URL, PAYLOAD, format="json")
+
+    resp = api_client.put(f"{URL}/two-switch", {**PAYLOAD, "name": "pair"}, format="json")
+
+    assert resp.status_code == 200
+    assert resp.data["url"] == "/api/v1/topologies/pair"
+    assert [t.name for t in topology.list_topologies()] == ["pair"]
+
+
+def test_update_cannot_take_another_topologys_name(
+    api_client: APIClient, no_topologies: None
+) -> None:
+    api_client.post(URL, PAYLOAD, format="json")
+    api_client.post(URL, {**PAYLOAD, "name": "other"}, format="json")
+
+    resp = api_client.put(f"{URL}/two-switch", {**PAYLOAD, "name": "other"}, format="json")
+
+    assert resp.status_code == 409
+    assert sorted(t.name for t in topology.list_topologies()) == ["other", "two-switch"]
+
+
+def test_update_of_an_unknown_topology(api_client: APIClient, no_topologies: None) -> None:
+    assert api_client.put(f"{URL}/nope", PAYLOAD, format="json").status_code == 404
+
+
+def test_update_the_model_rejects_leaves_the_topology_alone(
+    api_client: APIClient, no_topologies: None
+) -> None:
+    api_client.post(URL, PAYLOAD, format="json")
+
+    resp = api_client.put(
+        f"{URL}/two-switch", {**PAYLOAD, "switches": [_switch(terminals=1)]}, format="json"
+    )
+
+    assert resp.status_code == 400
+    assert len(NetworkTopology.objects.get(name="two-switch").switches) == 2
+
+
+def test_anonymous_requests_cannot_update(api_client: APIClient, no_topologies: None) -> None:
+    api_client.post(URL, PAYLOAD, format="json")
+    api_client.force_authenticate(user=None)
+
+    resp = api_client.put(f"{URL}/two-switch", {**PAYLOAD, "name": "pair"}, format="json")
+
+    assert resp.status_code == 401
+    assert NetworkTopology.objects.filter(name="two-switch").exists()
+
+
+def test_topology_page_lists_the_saved_topologies(api_client: APIClient) -> None:
+    resp = api_client.get(reverse("topology-partial"))
+
+    assert resp.status_code == 200
+    assert 'data-url="/api/v1/topologies/fluid-flow-wan-8-switch"' in resp.text
+    assert "Save as new" in resp.text

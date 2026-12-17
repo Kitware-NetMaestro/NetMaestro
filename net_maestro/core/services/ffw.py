@@ -81,12 +81,11 @@ def _check_trace(path: Path, terminal_count: int) -> None:
 
 
 def copy_traffic_config(*, config_path: Path, run_dir: Path) -> Path:
-    """Copy a traffic config, and the trace it names, into a new `run_dir`.
+    """Copy a traffic config, and the trace it names, into the empty `run_dir`.
 
     The model reads the trace and writes the topology and its logs relative to the
     config, so a run that uses the copy never touches the original or another run's files.
     """
-    run_dir.mkdir(parents=True)
     run_config = run_dir / config_path.name
     shutil.copyfile(config_path, run_config)
     config = yaml.safe_load(run_config.read_text(encoding="utf-8"))
@@ -95,6 +94,23 @@ def copy_traffic_config(*, config_path: Path, run_dir: Path) -> Path:
         (run_dir / trace).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(config_path.parent / trace, run_dir / trace)
     return run_config
+
+
+def read_model_logs(config_path: Path) -> dict[str, tuple[str, str]]:
+    """Return the CSV logs the model wrote for this config, keyed by kind.
+
+    Each `<kind>_log_path` setting names one log, relative to the config. Logs the
+    model did not write are left out.
+    """
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    logs = {}
+    for key, value in config["sections"]["fluid_flow_wan"].items():
+        if not key.endswith("_log_path"):
+            continue
+        path = config_path.parent / value
+        if path.is_file():
+            logs[key.removesuffix("_log_path")] = (path.name, path.read_text(encoding="utf-8"))
+    return logs
 
 
 def point_traffic_config_at_topology(*, topology: Topology, config_path: Path) -> None:

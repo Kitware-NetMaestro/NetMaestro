@@ -75,4 +75,3 @@ FFW_BINARY_PATH = env.str("DJANGO_FFW_BINARY_PATH", default="")
 FFW_CONFIG_PATH = env.str("DJANGO_FFW_CONFIG_PATH", default="")
 FFW_TRACE_BINARY_PATH = env.str("DJANGO_FFW_TRACE_BINARY_PATH", default="")
 FFW_TRACE_CONFIG_PATH = env.str("DJANGO_FFW_TRACE_CONFIG_PATH", default="")
-FFW_OUTPUT_DIR = env.str("DJANGO_FFW_OUTPUT_DIR", default="/tmp/ffw_output")  # noqa: S108
