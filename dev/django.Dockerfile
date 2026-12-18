@@ -48,7 +48,7 @@ RUN cmake -S /ross -B /ross/build \
     && cmake --build /ross/build --parallel \
     && cmake --install /ross/build --prefix /ross/install
 
-RUN git clone https://github.com/codes-org/codes.git opt/codes \
+RUN git clone https://github.com/codes-org/codes.git /opt/codes \
     && cd /opt/codes \
     && git checkout "${CODES_GIT_REF}" \
     && git submodule update --init --recursive
@@ -56,20 +56,20 @@ RUN git clone https://github.com/codes-org/codes.git opt/codes \
 RUN cmake -S /opt/codes -B /opt/codes/build \
         -DROSS_DIR=/ross/install/lib \
         -DROSS_PKG_CONFIG_PATH=/ross/install/lib/pkgconfig \
-    && cmake --build opt/codes/build \
-    && cmake --install opt/codes/build/
+    && cmake --build /opt/codes/build \
+    && cmake --install /opt/codes/build/
 
 # TODO: Points to forked repo and should be changed/removed when merged
-RUN git clone https://github.com/caitlinross/codes.git opt/FFW \
-    && cd opt/FFW \
+RUN git clone https://github.com/caitlinross/codes.git /opt/FFW \
+    && cd /opt/FFW \
     && git checkout "${FFW_GIT_REF}" \
     && git submodule update --init --recursive
 
-RUN cmake -S opt/FFW -B opt/FFW/build/local \
+RUN cmake -S /opt/FFW -B /opt/FFW/build/local \
         -DROSS_DIR=/ross/install/lib \
-    && cmake --build opt/FFW/build/local -j"$(nproc)" \
-    --target model-net-fluid-flow-wan-random-traffic \
-    model-net-fluid-flow-wan-trace-traffic
+    && cmake --build /opt/FFW/build/local -j"$(nproc)" \
+        --target model-net-fluid-flow-wan-random-traffic \
+        model-net-fluid-flow-wan-trace-traffic
 
 
 FROM mcr.microsoft.com/devcontainers/base:3-ubuntu26.04
@@ -93,6 +93,8 @@ ENV PATH=/opt/mpich/bin:$PATH \
 COPY --from=ross-builder --chown=vscode:vscode /ross/build/models/phold/phold /opt/ross/phold
 COPY --from=ross-builder --chown=vscode:vscode /opt/codes /opt/codes
 # TODO: This may change once the FFW changes land in the main repo
+# TODO: Determine minimal requirements and reduce files copied from repo
+# Including entire repo because FFW relies on config file outside the build dir
 COPY --from=ross-builder --chown=vscode:vscode /opt/FFW /opt/FFW
 # Ensure Python output appears immediately in container logs.
 ENV PYTHONUNBUFFERED=1
