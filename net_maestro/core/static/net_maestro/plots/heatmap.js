@@ -70,7 +70,10 @@ export const heatmapPlot = () => ({
 
   async loadEventData() {
     this.noData = false;
-    const payload = await this.$store.dataStore.fetchRunData(this.profile.dataset);
+    const payload = await this.$store.dataStore.fetchRunData(
+      this.profile.dataset,
+      this.profile.params,
+    );
     const { include } = this.profile;
     this.records = (payload?.data ?? []).filter((record) => !include || include(record));
     // A saved metric may belong to another simulation type; use this type's first metric.
