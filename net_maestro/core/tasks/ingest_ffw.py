@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 @shared_task
-def run_ffw_ingest_task(
+def run_ffw_ingest_task(  # noqa: C901
     ffw_result_files: list[int],
     num_rails: int = 1,
     num_qos: int = 1,
@@ -57,7 +57,7 @@ def run_ffw_ingest_task(
                     if lp_type == "ffw-switch":
                         switch_row = FFWSwitchRecord(
                             **sample,
-                            switch_id=row.get("switch_id"),
+                            switch_id=row["switch_id"],
                             num_ports=row.get("num_ports"),
                             shared_buffer_capacity_mbit=row.get("shared_buffer_capacity_mbit"),
                             shared_buffer_occupancy_mbit=row.get("shared_buffer_occupancy_mbit"),
@@ -76,7 +76,7 @@ def run_ffw_ingest_task(
 
                         num_ports = row.get("num_ports") or 0
                         for port_index in range(num_ports):
-                            port_records.append(
+                            port_records.append(  # noqa: PERF401
                                 FFWPortRecord(
                                     switch_record=switch_row,
                                     port_index=port_index,
@@ -103,7 +103,7 @@ def run_ffw_ingest_task(
                         terminal_records.append(
                             FFWTerminalRecord(
                                 **sample,
-                                terminal_id=row.get("terminal_id"),
+                                terminal_id=row["terminal_id"],
                                 attached_switch=row.get("attached_switch"),
                                 active_flows=row.get("active_flows"),
                                 link_paused=bool(row.get("link_paused", 0)),

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Reference parser for the ROSS model-level stats binaries produced by CODES runs.
 
 Parses the two files written when a simulation runs with --model-stats:
@@ -60,6 +59,7 @@ def _decode_svr_model(payload):
                 "rtt_count",
             ),
             vals,
+            strict=False,
         )
     )
 
@@ -132,6 +132,7 @@ def _decode_svr_vt(payload):
                 "end_time",
             ),
             vals,
+            strict=False,
         )
     )
 
@@ -244,7 +245,7 @@ FFW_SWITCH_VT_HEAD = struct.Struct("<Q6d6Qd2i")
 
 def _decode_ffw_terminal_model(payload):
     vals = FFW_TERMINAL_MODEL.unpack_from(payload)
-    row = dict(zip(FFW_TERMINAL_MODEL_FIELDS, vals))
+    row = dict(zip(FFW_TERMINAL_MODEL_FIELDS, vals, strict=False))
     del row["reserved"]
     return row
 
@@ -272,6 +273,7 @@ def _decode_ffw_terminal_vt(payload):
                 "reserved",
             ),
             vals,
+            strict=False,
         )
     )
     del row["reserved"]
@@ -304,7 +306,7 @@ def _decode_ffw_port_block(payload, off, ports, row):
 
 def _decode_ffw_switch_model(payload, ports):
     vals = FFW_SWITCH_MODEL_HEAD.unpack_from(payload, 0)
-    row = dict(zip(("switch_id", "num_ports", "reserved") + FFW_SWITCH_SCALARS, vals))
+    row = dict(zip(("switch_id", "num_ports", "reserved", *FFW_SWITCH_SCALARS), vals, strict=False))
     del row["reserved"]
     _decode_ffw_port_block(payload, FFW_SWITCH_MODEL_HEADER, ports, row)
     return row
@@ -314,8 +316,9 @@ def _decode_ffw_switch_vt(payload, ports):
     vals = FFW_SWITCH_VT_HEAD.unpack_from(payload, 0)
     row = dict(
         zip(
-            ("switch_id",) + FFW_SWITCH_SCALARS + ("end_time", "num_ports", "reserved"),
+            ("switch_id", *FFW_SWITCH_SCALARS, "end_time", "num_ports", "reserved"),
             vals,
+            strict=False,
         )
     )
     del row["reserved"]
@@ -337,7 +340,7 @@ def ffw_switch_ports(size, kind):
 
 
 def _sized_dispatch(entries, kind):
-    table = {}
+    table: dict[int, tuple] = {}
     for size, name, decoder in entries:
         if size in table:
             raise FormatError(
@@ -495,11 +498,11 @@ def write_csv(rows, csv_prefix):
                 if k not in fields:
                     fields.append(k)
         if csv_prefix:
-            dir = "/tmp/ffw/"
-            out = open(f"{dir}{csv_prefix}-{lp_type}.csv", "w", newline="")
+            dir = "/tmp/ffw/"  # noqa: A001, S108
+            out = open(f"{dir}{csv_prefix}-{lp_type}.csv", "w", newline="")  # noqa: PTH123, SIM115
             # out = open(f"{csv_prefix}-{lp_type}.csv", "w", newline="")
         else:
-            out = sys.stdout
+            out = sys.stdout  # type: ignore[assignment]
             out.write(f"# --- {lp_type} ({len(entries)} records) ---\n")
         writer = csv.DictWriter(out, fieldnames=fields, restval="")
         writer.writeheader()
@@ -509,7 +512,7 @@ def write_csv(rows, csv_prefix):
 
 
 def parse_ffw_files(
-    files: list[str],
+    files: list[int],
     *,
     num_rails: int = 1,
     num_qos: int = 1,
@@ -523,7 +526,7 @@ def parse_ffw_files(
     total = 0
     for path_str in files:
         result_file = FFWResultFile.objects.get(pk=path_str)
-        if "analysis-lps" in result_file.file.name:
+        if "analysis-lps" in (result_file.file.name or ""):
             total += parse_vt_file(path_str, vt_dispatch, rows, unknown, model_family)
         else:
             total += parse_model_file(path_str, model_dispatch, rows, unknown, model_family)
