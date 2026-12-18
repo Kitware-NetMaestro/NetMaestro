@@ -266,13 +266,13 @@ def run_ffw_simulation(  # noqa: PLR0913
         )
         ffw_model_result_file = FFWResultFile.objects.create(
             run=run,
-            file=File(open(output_dir / "ross-stats-model.bin", "rb"), name="ross-stats-model.bin"),
+            file=File(open(output_dir / "ross-stats-model.bin", "rb"), name="ross-stats-model.bin"),  # noqa: PTH123, SIM115
         )
 
         ffw_analysis_result_file = FFWResultFile.objects.create(
             run=run,
             file=File(
-                open(output_dir / "ross-stats-analysis-lps.bin", "rb"),
+                open(output_dir / "ross-stats-analysis-lps.bin", "rb"),  # noqa: PTH123, SIM115
                 name="ross-stats-analysis-lps.bin",
             ),
         )

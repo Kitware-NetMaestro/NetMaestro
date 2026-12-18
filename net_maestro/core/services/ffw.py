@@ -10,7 +10,8 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 
-# TODO This might make more sense in either the simulation task or the management command in the future. revisit
+# TODO: This might make more sense in either the simulation task or the management command
+# in the future. Revisit.
 def _find_output_directory(output_dir: Path) -> Path:
     """Find the actual FFW output directory (FFW creates a random suffix).
 
@@ -25,12 +26,7 @@ def _find_output_directory(output_dir: Path) -> Path:
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
-    if ffw_output_dirs:
-        actual_output_dir = ffw_output_dirs[0]
-    else:
-        actual_output_dir = output_dir
-
-    return actual_output_dir
+    return ffw_output_dirs[0] if ffw_output_dirs else output_dir
 
 
 def execute_ffw_model(  # noqa: PLR0913
@@ -45,7 +41,7 @@ def execute_ffw_model(  # noqa: PLR0913
     config_path: str,
     working_dir: str,
     binary_path: str,
-) -> int:
+) -> Path:
     default_output_dir = Path(tempfile.gettempdir()) / "ffw_output"
     stats_output = getattr(settings, "FFW_OUTPUT_DIR", default_output_dir)
     actual_output_dir = _find_output_directory(stats_output)

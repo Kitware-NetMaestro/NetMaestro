@@ -7,8 +7,8 @@ from net_maestro.core.constants import FFWStatsType
 
 
 class FFWResultFile(models.Model):
-    """
-    One uploaded FFW result set.
+    """One uploaded FFW result set.
+
     This is the source-of-truth container for the binary files produced by the run.
     """
 
@@ -39,8 +39,8 @@ class FFWBaseRecord(models.Model):
 
 
 class FFWSwitchRecord(FFWBaseRecord):
-    """
-    One switch row from the FFW switch data.
+    """One switch row from the FFW switch data.
+
     Holds the switch-level state for a single record.
     """
 
@@ -65,8 +65,8 @@ class FFWSwitchRecord(FFWBaseRecord):
 
 
 class FFWPortRecord(models.Model):
-    """
-    One port entry from a switch record.
+    """One port entry from a switch record.
+
     This model captures the per-port topology and queue state.
     """
 
@@ -99,9 +99,7 @@ class FFWPortRecord(models.Model):
 
 
 class FFWTerminalRecord(FFWBaseRecord):
-    """
-    One terminal row from the analysis-LP / terminal record data.
-    """
+    """One terminal row from the analysis-LP / terminal record data."""
 
     terminal_id = models.IntegerField()
     attached_switch = models.IntegerField(null=True, blank=True)
