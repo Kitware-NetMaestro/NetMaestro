@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from django.urls import reverse
 import pytest
 import yaml
 
@@ -153,6 +154,19 @@ def test_unparseable_yaml_does_not_break_the_listing(
     api_client.post(URL, PAYLOAD, format="json")
 
     assert [t.name for t in topology.list_topologies()] == ["two-switch"]
+
+
+def test_file_names_that_cannot_be_topology_names_are_skipped(
+    api_client: APIClient, topology_dir: Path
+) -> None:
+    """The page links to each topology by name, so a dotted file name must not reach it."""
+    (topology_dir / "ffw.v2.yaml").write_text(
+        "topology:\n  switches:\n    A:\n      terminals: 2\n"
+    )
+    api_client.post(URL, PAYLOAD, format="json")
+
+    assert [t.name for t in topology.list_topologies()] == ["two-switch"]
+    assert api_client.get(reverse("topology-partial")).status_code == 200
 
 
 @pytest.mark.parametrize("terminals", ["lots", -1])

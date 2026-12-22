@@ -4,6 +4,7 @@ from collections import defaultdict
 import logging
 from pathlib import Path
 import tempfile
+from uuid import uuid4
 
 from celery import shared_task
 from django.conf import settings
@@ -20,9 +21,12 @@ from net_maestro.core.models.simulation_pe_record import SimulationPeRecord
 from net_maestro.core.parsers.ross_binary_file import RecordType
 from net_maestro.core.parsers.ross_binary_file import ROSSFile as SimulationFileParser
 from net_maestro.core.services.ffw import (
+    FFW_STATS_FILES,
     FFW_TRAFFIC_DEFAULTS,
+    copy_traffic_config,
     execute_ffw_model,
     point_traffic_config_at_topology,
+    traffic_end_ns,
 )
 from net_maestro.core.tasks.ingest_ffw import run_ffw_ingest_task
 from net_maestro.core.topology import get_topology
@@ -241,15 +245,18 @@ def run_ffw_simulation(  # noqa: PLR0913
     num_gvt: int = 1,
     rt_interval: int = 1,
     vt_interval: int = 100_000_000,
-    vt_samp_end: int = 17_000_000_000,
+    vt_samp_end: int | None = None,
     binary_path: str = "",
     config_path: str = "",
 ) -> None:
     """Execute FFW simulation on a topology and update run status.
 
-    The traffic config (`config_path`, or the stock one for `traffic`) is
-    rewritten in place to point at the topology, and the model runs from the
-    config's directory.
+    The traffic config (`config_path`, or the stock one for `traffic`) is copied into
+    a new directory for this run and pointed at the topology there, and the model runs
+    from that directory.
+
+    Virtual-time sampling stops at `vt_samp_end` ns, by default one sample interval
+    after the traffic ends.
     """
     run = Run.objects.get(pk=run_id)
     run.status = RunStatus.RUNNING
@@ -260,39 +267,37 @@ def run_ffw_simulation(  # noqa: PLR0913
     ffw_config_path = Path(config_path or getattr(settings, defaults["config"], ""))
 
     try:
+        output_dir = getattr(settings, "FFW_OUTPUT_DIR", Path(tempfile.gettempdir()) / "ffw_output")
+        run_dir = Path(output_dir) / f"run-{run.id}-{uuid4().hex[:8]}"
+        run_config = copy_traffic_config(config_path=ffw_config_path, run_dir=run_dir)
         point_traffic_config_at_topology(
-            topology=get_topology(topology_name), config_path=ffw_config_path
+            topology=get_topology(topology_name), config_path=run_config
         )
-        output_dir = Path(
-            execute_ffw_model(
-                np=np,
-                sync=sync,
-                model_stats=model_stats,
-                num_gvt=num_gvt,
-                rt_interval=rt_interval,
-                vt_interval=vt_interval,
-                vt_samp_end=vt_samp_end,
-                config_path=str(ffw_config_path),
-                working_dir=str(ffw_config_path.parent),
-                binary_path=ffw_binary_path,
-            )
+        if vt_samp_end is None:
+            vt_samp_end = traffic_end_ns(run_config) + vt_interval
+        stats_dir = execute_ffw_model(
+            np=np,
+            sync=sync,
+            model_stats=model_stats,
+            num_gvt=num_gvt,
+            rt_interval=rt_interval,
+            vt_interval=vt_interval,
+            vt_samp_end=vt_samp_end,
+            config_path=str(run_config),
+            working_dir=str(run_dir),
+            binary_path=ffw_binary_path,
+            stats_dir=run_dir / "stats",
         )
-        ffw_model_result_file = FFWResultFile.objects.create(
-            run=run,
-            file=File(open(output_dir / "ross-stats-model.bin", "rb"), name="ross-stats-model.bin"),  # noqa: PTH123, SIM115
-        )
-
-        ffw_analysis_result_file = FFWResultFile.objects.create(
-            run=run,
-            file=File(
-                open(output_dir / "ross-stats-analysis-lps.bin", "rb"),  # noqa: PTH123, SIM115
-                name="ross-stats-analysis-lps.bin",
-            ),
-        )
-
-        ffw_model_result_file.save()
-        ffw_analysis_result_file.save()
-        run_ffw_ingest_task([ffw_model_result_file.pk, ffw_analysis_result_file.pk])
+        with transaction.atomic():
+            # A re-run replaces the run's previous results rather than adding to them.
+            run.ffw_result_files.all().delete()
+            result_files = []
+            for name in FFW_STATS_FILES:
+                with (stats_dir / name).open("rb") as stream:
+                    result_files.append(
+                        FFWResultFile.objects.create(run=run, file=File(stream, name=name))
+                    )
+        run_ffw_ingest_task([result_file.pk for result_file in result_files])
         run.status = RunStatus.COMPLETED
         run.save()
         logger.info("FFW simulation finished for run %s", run_id)
