@@ -1,7 +1,7 @@
 """Ingest a fluid-flow WAN topology YAML file.
 
-Validates the file, copies it into the topology directory so it appears in the
-topology dropdown, and creates a switch ComponentModel for each unique
+Validates the file, saves it as a topology so it appears on the Topology page and
+in the FFW simulation form, and creates a switch ComponentModel for each unique
 (terminal_bandwidth, switch_buffer) pair that does not already exist.
 """
 
@@ -29,8 +29,8 @@ from net_maestro.core.topology import (
 def command(*, path: Path) -> None:
     """Ingest a topology YAML file into the application.
 
-    Parses the file, validates it as a well-formed FFW topology, writes it into
-    the topology directory, and creates switch components for any new switch
+    Parses the file, validates it as a well-formed FFW topology, saves it to the
+    database, and creates switch components for any new switch
     configurations.
     """
     topo_name = path.stem

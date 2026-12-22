@@ -1,35 +1,32 @@
-"""Access to the fluid-flow WAN topology YAML files.
+"""Fluid-flow WAN topologies: reading, validating, and saving them.
 
-Topologies are FFW topology YAML files, the same format the model reads via its
-`topology_yaml_file` setting, and they live in `settings.TOPOLOGY_DIR`, by default
-the repo's `data/topologies`, which holds the checked-in presets. This module
-turns those files into the flat switch/link shape the topology page renders, and
-writes new ones back out in that format. The model resolves that setting relative
-to the traffic config naming it, so a run needs the file copied beside its config.
-
-TODO: Remove this module once Topology/TopologyNode/TopologyLink models exist
-and topologies are database-backed rather than files.
+Topologies are stored as `NetworkTopology` rows. This module turns those rows into
+the `Topology` objects the rest of the app works with, checks a topology against
+the model's own rules before saving it, and reads topology YAML files (the format
+the model takes via its `topology_yaml_file` setting) for `ingest_topology`.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-import logging
+from dataclasses import asdict, dataclass
 from math import isfinite
-from pathlib import Path
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from django.conf import settings
+from django.db import IntegrityError, transaction
 import yaml
 
-logger = logging.getLogger(__name__)
+from net_maestro.core.models import NetworkTopology
+
+if TYPE_CHECKING:
+    from datetime import datetime
+    from pathlib import Path
 
 # Labels that should stay uppercase.
 _LABELS = {"wan": "WAN"}
 
-# A name is also the file stem and the detail URL segment, so hold it to what
-# the `slug` URL converter accepts.
+# A name is also the detail URL segment and, for a run, the YAML file stem, so hold
+# it to what the `slug` URL converter accepts.
 _NAME_RE = re.compile(r"^[-a-zA-Z0-9_]+$")
 
 # The LP type names the model registers. A traffic config's group has to use
@@ -42,24 +39,15 @@ MAX_LINKS_PER_SWITCH = 128
 
 
 class TopologyError(Exception):
-    """Raised when a topology file is missing or is not a valid FFW topology."""
+    """Raised when a topology is missing or is not a valid FFW topology."""
 
 
 class DuplicateTopologyError(TopologyError):
-    """Raised when saving would overwrite an existing topology file."""
+    """Raised when saving would take a name another topology already has."""
 
 
 class NotATopologyError(TopologyError):
-    """Raised for a YAML file that is not an FFW topology document at all.
-
-    Such files are skipped quietly. Only files that look like topologies but
-    cannot be read are reported as broken.
-    """
-
-
-def topology_dir() -> Path:
-    """Return the directory topologies are read from and written to."""
-    return Path(settings.TOPOLOGY_DIR)
+    """Raised for a YAML file that is not an FFW topology document at all."""
 
 
 @dataclass(frozen=True)
@@ -83,12 +71,14 @@ class Link:
 
 @dataclass(frozen=True)
 class Topology:
-    """A preset: its name, switches, and links."""
+    """A topology: its name, switches, and links, and when it was saved."""
 
     name: str
     label: str
     switches: list[Switch]
     links: list[Link]
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
     @property
     def terminal_count(self) -> int:
@@ -137,12 +127,23 @@ class Topology:
             "switches": switches,
         }
 
+    def snapshot(self) -> dict[str, Any]:
+        """Return a JSON copy of this topology to keep with a run that used it."""
+        return {
+            "name": self.name,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+            "switches": [asdict(switch) for switch in self.switches],
+            "links": [asdict(link) for link in self.links],
+        }
+
     def as_dict(self) -> dict[str, Any]:
         """Return the JSON that the topology canvas requires."""
         return {
             "name": self.name,
             "label": self.label,
             "summary": self.summary(),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
             "switches": [
                 {
                     "name": switch.name,
@@ -265,26 +266,6 @@ def _parse(topo_name: str, path: Path) -> Topology:
     )
 
 
-def list_topologies() -> tuple[Topology, ...]:
-    """Return every available topology, ordered by switch count then name.
-
-    Reads the directory every time rather than caching: other processes (the
-    ingest command, other containers) add files without this one knowing.
-
-    YAML files that are not topologies are passed over quietly. Files that are
-    topologies but cannot be read are logged and skipped.
-    """
-    topologies = []
-    for path in sorted(topology_dir().glob("*.yaml")):
-        try:
-            topologies.append(_parse(path.stem, path))
-        except NotATopologyError as exc:
-            logger.debug("Not a topology file: %s", exc)
-        except TopologyError:
-            logger.exception("Skipping unreadable topology file %s", path.name)
-    return tuple(sorted(topologies, key=lambda t: (len(t.switches), t.name)))
-
-
 def _switch_from_payload(entry: Any) -> tuple[Switch, list[Link]]:
     """Build one switch and its outbound links from a posted switch entry."""
     if not isinstance(entry, dict):
@@ -362,35 +343,6 @@ def from_payload(payload: Any) -> Topology:
     return Topology(name=name, label=_label_from_name(name), switches=switches, links=links)
 
 
-def _with_unit(value: float, unit: str) -> str:
-    """Write a gigabit value the way the FFW YAML wants it: `18.3324 Gbps`.
-
-    Four decimals is what the CODES topology generator emits, so values read
-    from a generated preset survive a round trip.
-    """
-    return f"{f'{value:.4f}'.rstrip('0').rstrip('.') or '0'} {unit}"
-
-
-def _to_document(topology: Topology) -> dict[str, Any]:
-    """Render a Topology back into the FFW topology YAML structure."""
-    outbound: dict[str, dict[str, str]] = {switch.name: {} for switch in topology.switches}
-    for link in topology.links:
-        outbound[link.source][link.target] = _with_unit(link.bandwidth_gbps, "Gbps")
-    return {
-        "topology": {
-            "switches": {
-                switch.name: {
-                    "terminals": switch.terminals,
-                    "terminal_bandwidth": _with_unit(switch.terminal_bandwidth_gbps, "Gbps"),
-                    "switch_buffer": _with_unit(switch.switch_buffer_gb, "Gb"),
-                    **({"connections": outbound[switch.name]} if outbound[switch.name] else {}),
-                }
-                for switch in topology.switches
-            }
-        }
-    }
-
-
 def check_model_rules(topology: Topology) -> None:
     """Raise TopologyError for a topology the FFW model refuses to load.
 
@@ -424,47 +376,59 @@ def check_model_rules(topology: Topology) -> None:
             )
 
 
-def save_topology(topology: Topology) -> Topology:
-    """Write a new topology file and return it as reparsed from disk.
+def from_record(record: NetworkTopology) -> Topology:
+    return Topology(
+        name=record.name,
+        label=_label_from_name(record.name),
+        switches=[Switch(**switch) for switch in record.switches],
+        links=[Link(**link) for link in record.links],
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
 
-    The file lands in the topology directory under `<name>.yaml`, which is the
-    name a traffic config's `topology_yaml_file` refers to.
 
-    Never overwrites: an existing file with the same name is a
-    DuplicateTopologyError. Reparsing keeps the caller's copy identical to what
-    every later read will see.
-
-    That rule holds more than it looks like it does. A traffic trace addresses
-    terminals by number, and the model numbers them by walking the switches in
-    file order, so inserting or reordering a switch renumbers every terminal
-    after it. Traces stay honest today only because an edit is a new file under
-    a new name, leaving the file a trace was generated against untouched. An
-    update-in-place path would break that quietly: the shifted ids stay inside
-    the valid range, so the model runs the trace against the wrong terminals
-    without complaint. Whoever adds one has to regenerate or invalidate the
-    traces bound to that topology as part of the save.
-    """
-    check_model_rules(topology)
-    path = topology_dir() / f"{topology.name}.yaml"
-    body = yaml.safe_dump(_to_document(topology), sort_keys=False, default_flow_style=False)
+def _write(record: NetworkTopology, topology: Topology) -> Topology:
+    record.name = topology.name
+    record.switches = [asdict(switch) for switch in topology.switches]
+    record.links = [asdict(link) for link in topology.links]
     try:
-        with path.open("x", encoding="utf-8") as stream:
-            stream.write(body)
-    except FileExistsError as exc:
+        with transaction.atomic():
+            record.save()
+    except IntegrityError as exc:
         raise DuplicateTopologyError(f"A topology named {topology.name} already exists") from exc
-    except OSError as exc:
-        raise TopologyError(f"Could not write topology {topology.name}: {exc}") from exc
+    return from_record(record)
 
-    return get_topology(topology.name)
+
+def list_topologies() -> tuple[Topology, ...]:
+    """Return every saved topology, ordered by switch count then name."""
+    topologies = [from_record(record) for record in NetworkTopology.objects.all()]
+    return tuple(sorted(topologies, key=lambda t: (len(t.switches), t.name)))
 
 
 def get_topology(name: str) -> Topology:
-    """Return one topology by name.
+    """Return one topology by name."""
+    try:
+        return from_record(NetworkTopology.objects.get(name=name))
+    except NetworkTopology.DoesNotExist as exc:
+        raise TopologyError(f"Unknown topology: {name}") from exc
 
-    Looks the name up among the known topologies rather than building a path
-    from it, so a caller cannot reach files outside the topology directory.
+
+def save_topology(topology: Topology) -> Topology:
+    """Save a new topology and return it as stored."""
+    check_model_rules(topology)
+    return _write(NetworkTopology(), topology)
+
+
+def update_topology(name: str, topology: Topology) -> Topology:
+    """Replace the topology called `name` with `topology`, which may rename it.
+
+    Terminals are numbered by walking the switches in order, so reordering or
+    resizing switches renumbers the terminals after them. Runs keep a snapshot of
+    the topology they ran with, so their results still describe what was run.
     """
-    for topology in list_topologies():
-        if topology.name == name:
-            return topology
-    raise TopologyError(f"Unknown topology: {name}")
+    check_model_rules(topology)
+    try:
+        record = NetworkTopology.objects.get(name=name)
+    except NetworkTopology.DoesNotExist as exc:
+        raise TopologyError(f"Unknown topology: {name}") from exc
+    return _write(record, topology)

@@ -10,9 +10,11 @@ from .ffw_results import (
     FFWSwitchRecord,
     FFWTerminalRecord,
 )
+from .ffw_run_log import FFWRunLog
 from .ffw_simulation_config import FFWSimulationConfig
 from .model_file import ModelFile
 from .model_record import ModelRecord
+from .network_topology import NetworkTopology
 from .phold_simulation_config import PHOLDSimulationConfig
 from .run import Run
 from .simulation_base_record import SimulationBaseRecord
@@ -28,11 +30,13 @@ __all__ = [
     "FFWBaseRecord",
     "FFWPortRecord",
     "FFWResultFile",
+    "FFWRunLog",
     "FFWSimulationConfig",
     "FFWSwitchRecord",
     "FFWTerminalRecord",
     "ModelFile",
     "ModelRecord",
+    "NetworkTopology",
     "PHOLDSimulationConfig",
     "PHOLDSimulationLpRecord",
     "Run",

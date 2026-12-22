@@ -4,7 +4,6 @@ from collections import defaultdict
 import logging
 from pathlib import Path
 import tempfile
-from uuid import uuid4
 
 from celery import shared_task
 from django.conf import settings
@@ -13,7 +12,7 @@ from django.core.management import call_command
 from django.db import transaction
 
 from net_maestro.core.constants import RunStatus
-from net_maestro.core.models import FFWResultFile, Run
+from net_maestro.core.models import FFWResultFile, FFWRunLog, Run
 from net_maestro.core.models.simulation_file import SimulationFile
 from net_maestro.core.models.simulation_kp_record import SimulationKpRecord
 from net_maestro.core.models.simulation_lp_record import PHOLDSimulationLpRecord, SimulationLpRecord
@@ -26,6 +25,7 @@ from net_maestro.core.services.ffw import (
     copy_traffic_config,
     execute_ffw_model,
     point_traffic_config_at_topology,
+    read_model_logs,
     traffic_end_ns,
 )
 from net_maestro.core.tasks.ingest_ffw import run_ffw_ingest_task
@@ -233,6 +233,30 @@ def run_phold_simulation(  # noqa: PLR0913
         run.save()
 
 
+def _store_ffw_logs(run: Run, run_config: Path) -> None:
+    """Save the model's CSV logs on the run, replacing those from an earlier execution."""
+    logs = read_model_logs(run_config)
+    with transaction.atomic():
+        run.ffw_logs.exclude(kind__in=logs).delete()
+        for kind, (file_name, content) in logs.items():
+            FFWRunLog.objects.update_or_create(
+                run=run, kind=kind, defaults={"file_name": file_name, "content": content}
+            )
+
+
+def _store_ffw_results(run: Run, stats_dir: Path) -> list[FFWResultFile]:
+    """Upload the stats files as the run's results, replacing any from an earlier execution."""
+    with transaction.atomic():
+        run.ffw_result_files.all().delete()
+        result_files = []
+        for name in FFW_STATS_FILES:
+            with (stats_dir / name).open("rb") as stream:
+                result_files.append(
+                    FFWResultFile.objects.create(run=run, file=File(stream, name=name))
+                )
+    return result_files
+
+
 @shared_task
 def run_ffw_simulation(  # noqa: PLR0913
     *,
@@ -251,9 +275,11 @@ def run_ffw_simulation(  # noqa: PLR0913
 ) -> None:
     """Execute FFW simulation on a topology and update run status.
 
-    The traffic config (`config_path`, or the stock one for `traffic`) is copied into
-    a new directory for this run and pointed at the topology there, and the model runs
-    from that directory.
+    The model reads its inputs from files, so the traffic config (`config_path`, or
+    the stock one for `traffic`) and the topology are written to a temporary directory
+    that the model runs from and that is deleted afterwards. The stats files go to the
+    run's result files, and the model's CSV logs and a snapshot of the topology are
+    saved on the run.
 
     Virtual-time sampling stops at `vt_samp_end` ns, by default one sample interval
     after the traffic ends.
@@ -267,36 +293,33 @@ def run_ffw_simulation(  # noqa: PLR0913
     ffw_config_path = Path(config_path or getattr(settings, defaults["config"], ""))
 
     try:
-        output_dir = getattr(settings, "FFW_OUTPUT_DIR", Path(tempfile.gettempdir()) / "ffw_output")
-        run_dir = Path(output_dir) / f"run-{run.id}-{uuid4().hex[:8]}"
-        run_config = copy_traffic_config(config_path=ffw_config_path, run_dir=run_dir)
-        point_traffic_config_at_topology(
-            topology=get_topology(topology_name), config_path=run_config
-        )
-        if vt_samp_end is None:
-            vt_samp_end = traffic_end_ns(run_config) + vt_interval
-        stats_dir = execute_ffw_model(
-            np=np,
-            sync=sync,
-            model_stats=model_stats,
-            num_gvt=num_gvt,
-            rt_interval=rt_interval,
-            vt_interval=vt_interval,
-            vt_samp_end=vt_samp_end,
-            config_path=str(run_config),
-            working_dir=str(run_dir),
-            binary_path=ffw_binary_path,
-            stats_dir=run_dir / "stats",
-        )
-        with transaction.atomic():
-            # A re-run replaces the run's previous results rather than adding to them.
-            run.ffw_result_files.all().delete()
-            result_files = []
-            for name in FFW_STATS_FILES:
-                with (stats_dir / name).open("rb") as stream:
-                    result_files.append(
-                        FFWResultFile.objects.create(run=run, file=File(stream, name=name))
-                    )
+        topology = get_topology(topology_name)
+        run.topology_snapshot = topology.snapshot()
+        run.save(update_fields=["topology_snapshot"])
+        with tempfile.TemporaryDirectory(prefix=f"ffw-run-{run.id}-") as tmp:
+            run_dir = Path(tmp)
+            run_config = copy_traffic_config(config_path=ffw_config_path, run_dir=run_dir)
+            point_traffic_config_at_topology(topology=topology, config_path=run_config)
+            if vt_samp_end is None:
+                vt_samp_end = traffic_end_ns(run_config) + vt_interval
+            try:
+                stats_dir = execute_ffw_model(
+                    np=np,
+                    sync=sync,
+                    model_stats=model_stats,
+                    num_gvt=num_gvt,
+                    rt_interval=rt_interval,
+                    vt_interval=vt_interval,
+                    vt_samp_end=vt_samp_end,
+                    config_path=str(run_config),
+                    working_dir=str(run_dir),
+                    binary_path=ffw_binary_path,
+                    stats_dir=run_dir / "stats",
+                )
+            finally:
+                # Kept even when the model fails, since that is when they are most useful.
+                _store_ffw_logs(run, run_config)
+            result_files = _store_ffw_results(run, stats_dir)
         run_ffw_ingest_task([result_file.pk for result_file in result_files])
         run.status = RunStatus.COMPLETED
         run.save()

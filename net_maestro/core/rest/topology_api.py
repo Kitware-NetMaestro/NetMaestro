@@ -1,4 +1,4 @@
-"""REST API endpoints for reading and saving topology presets."""
+"""REST API endpoints for reading and saving topologies."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from net_maestro.core.topology import (
     from_payload,
     get_topology,
     save_topology,
+    update_topology,
 )
 
 
@@ -40,8 +41,15 @@ def _as_response_data(topology: Topology) -> dict[str, Any]:
     return data
 
 
+def _payload_topology(request: Request) -> Topology:
+    try:
+        return from_payload(request.data)
+    except TopologyError as exc:
+        raise ValidationError(str(exc)) from exc
+
+
 class TopologyDetailView(APIView):
-    """Return the switches and directed links of one topology preset."""
+    """Return one topology's switches and directed links, or replace them."""
 
     def get(self, _request: Request, name: str) -> Response:
         try:
@@ -49,6 +57,21 @@ class TopologyDetailView(APIView):
         except TopologyError as exc:
             raise NotFound(str(exc)) from exc
         return Response(_as_response_data(topology))
+
+    def put(self, request: Request, name: str) -> Response:
+        """Replace the topology. The payload's name may differ, which renames it."""
+        topology = _payload_topology(request)
+        try:
+            get_topology(name)
+        except TopologyError as exc:
+            raise NotFound(str(exc)) from exc
+        try:
+            saved = update_topology(name, topology)
+        except DuplicateTopologyError as exc:
+            raise Conflict(str(exc)) from exc
+        except TopologyError as exc:
+            raise ValidationError(str(exc)) from exc
+        return Response(_as_response_data(saved))
 
 
 class TopologySimulationInputsView(APIView):
@@ -63,13 +86,10 @@ class TopologySimulationInputsView(APIView):
 
 
 class TopologyCreateView(APIView):
-    """Save a topology as a new preset file."""
+    """Save a new topology."""
 
     def post(self, request: Request) -> Response:
-        try:
-            topology = from_payload(request.data)
-        except TopologyError as exc:
-            raise ValidationError(str(exc)) from exc
+        topology = _payload_topology(request)
         try:
             saved = save_topology(topology)
         except DuplicateTopologyError as exc:
